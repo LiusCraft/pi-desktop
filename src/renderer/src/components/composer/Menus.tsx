@@ -50,10 +50,6 @@ function useMenu(name: 'model' | 'mode' | 'context') {
   return { open, onOpenChange: (o: boolean) => setApp((s) => void (s.menu = o ? name : null)) };
 }
 
-const MODEL_LIST_HEIGHT = 460;
-const MODEL_MENU_CHROME_HEIGHT = 80;
-const MODEL_LIST_HEIGHT_STYLE = `min(${MODEL_LIST_HEIGHT}px, calc(var(--radix-popover-content-available-height) - ${MODEL_MENU_CHROME_HEIGHT}px))`;
-
 export function FootButton({ children, className, title, ...props }: React.ComponentProps<'button'>) {
   const button = (
     <button
@@ -119,7 +115,11 @@ export function ModelMenu({
   return (
     <Popover open={menu.open} onOpenChange={menu.onOpenChange}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent align={align} side="top" className="w-72 overflow-hidden p-0">
+      <PopoverContent
+        align={align}
+        side="top"
+        className="flex max-h-[min(480px,var(--radix-popover-content-available-height))] w-72 flex-col overflow-hidden p-0"
+      >
         <ModelChoices model={model} close={() => menu.onOpenChange(false)} />
       </PopoverContent>
     </Popover>
@@ -146,7 +146,7 @@ function ModelChoices({ model, close }: { model: string | null; close: () => voi
     void chooseModel(id);
   };
   return (
-    <Command shouldFilter={false}>
+    <Command shouldFilter={false} className="h-auto min-h-0 [&>[data-slot=command-input-wrapper]]:shrink-0">
       <CommandInput
         value={query}
         onValueChange={setQuery}
@@ -154,10 +154,7 @@ function ModelChoices({ model, close }: { model: string | null; close: () => voi
         aria-label={t('menu.searchModels')}
         className="text-[13px]"
       />
-      <CommandList
-        className="max-h-none"
-        style={{ height: MODEL_LIST_HEIGHT_STYLE, maxHeight: MODEL_LIST_HEIGHT_STYLE }}
-      >
+      <CommandList className="max-h-none min-h-0">
         <CommandEmpty>{t('menu.noMatchingModels')}</CommandEmpty>
         {filtered.map(([provider, list]) => (
           <CommandGroup key={provider} heading={provider}>
@@ -186,7 +183,7 @@ function ModelChoices({ model, close }: { model: string | null; close: () => voi
           </CommandGroup>
         ))}
       </CommandList>
-      <div className="border-t p-1">
+      <div className="shrink-0 border-t p-1">
         <button
           type="button"
           className="relative flex w-full cursor-default items-center rounded-sm px-2 py-1.5 text-[13px] outline-hidden select-none hover:bg-accent focus:bg-accent"

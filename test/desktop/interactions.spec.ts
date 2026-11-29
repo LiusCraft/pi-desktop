@@ -64,6 +64,38 @@ test.afterEach(async ({}, testInfo) => {
   fs.rmSync(temporary, { recursive: true, force: true });
 });
 
+test('the composer model picker scrolls a long list and shrinks to fit filtered results', async () => {
+  const modelCount = 30;
+  await page.evaluate(async (count) => {
+    await window.piDesktop.invoke('models:endpointSave', {
+      id: 'test-picker',
+      baseUrl: 'http://localhost:11434/v1',
+      api: 'openai-completions',
+      models: Array.from({ length: count }, (_, i) => ({ id: `picker-model-${i + 1}` })),
+    });
+  }, modelCount);
+
+  await page.locator('[data-shortcut=model]').click();
+  const search = page.getByPlaceholder('Search models…');
+  const picker = page.getByRole('dialog').filter({ has: search });
+  const list = picker.getByRole('listbox');
+  const manage = picker.getByRole('button', { name: 'Manage models…' });
+  const pickerHeight = () => picker.evaluate((el: HTMLElement) => el.offsetHeight);
+  await expect(picker.getByRole('option', { name: 'picker-model-30', exact: true })).toBeAttached();
+  await expect.poll(pickerHeight).toBeLessThanOrEqual(480);
+  expect(await list.evaluate((el) => el.scrollHeight)).toBeGreaterThan(await list.evaluate((el) => el.clientHeight));
+  await list.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(search).toBeInViewport();
+  await expect(manage).toBeInViewport();
+
+  await search.fill('picker-model-30');
+  await expect(picker.getByRole('option')).toHaveCount(1);
+  await expect.poll(pickerHeight).toBeLessThan(200);
+  await expect.poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  await expect(manage).toBeInViewport();
+  expect(errors).toEqual([]);
+});
+
 test('Diff Since switches scopes and searches branch bases without changing the session target', async ({}, testInfo) => {
   await page.getByPlaceholder('Describe a task or ask a question').fill('日期显示少了一个月，帮我修一下');
   await page.getByPlaceholder('Describe a task or ask a question').press('Enter');
