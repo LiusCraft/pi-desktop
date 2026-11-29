@@ -25,7 +25,7 @@ import { fmtDur, fmtTok, relPath } from '@/lib/format';
 import { t } from '@/lib/i18n';
 import { bareName, nestedCalls, toolFromArgs, toolLabel, type ToolState } from '@/lib/tools';
 import type { ViewMode } from '@/lib/constants';
-import { readPanels, readWorkspaceTab } from './layout';
+import { readPanels, readWorkspaceTab, readWorkspaceTabOrder } from './layout';
 import type { Item, ItemOf, SessionChange, SessionView, ThinkStep, Todo } from './types';
 
 export interface Effects {
@@ -85,6 +85,7 @@ export function emptySession(meta: SessionMeta): SessionView {
     fileTabs: [],
     fileDetail: null,
     panels: readPanels(meta.id),
+    workspaceTabOrder: readWorkspaceTabOrder(meta.id),
     activeTab: readWorkspaceTab(meta.id),
     sessionInfoOpen: false,
     sideTabs: [],

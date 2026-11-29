@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import {
   BotIcon,
   FileDiffIcon,
@@ -24,12 +24,20 @@ import {
   closeNewWorkspaceTab,
   closeWorkspaceResource,
   openNewWorkspaceTab,
+  reorderWorkspaceTab,
   selectWorkspaceTab,
   togglePanel,
   toggleSessionInfo,
   toggleWorkspaceExpanded,
 } from '@/store/actions';
-import { isSideChatTab, isWorkspaceResource, selectedWorkspaceTab, sideChatId } from '@/store/layout';
+import {
+  isSideChatTab,
+  isWorkspaceResource,
+  selectedWorkspaceTab,
+  sideChatId,
+  workspacePanelTabs,
+  type WorkspaceTabEdge,
+} from '@/store/layout';
 import { createSide, hideSide, reportSideError, useSideList } from '@/store/side';
 import { SessionInfo, sideChatLabel } from './SessionOverview';
 import type { SessionView, WorkspaceTab } from '@/store/types';
@@ -51,6 +59,7 @@ const TABS = {
 
 const CODE_TABS = ['tasks', 'terminal', 'diff', 'preview', 'files'] as const;
 const WORK_TABS = ['progress', 'tasks'] as const;
+const WORKSPACE_TAB_DRAG_TYPE = 'application/x-pi-workspace-tab';
 
 export function NewWorkspaceTabButton({ sid }: { sid: string }) {
   const t = useT();
@@ -120,6 +129,18 @@ export function Workspace({ s, tabs }: { s: SessionView; tabs: WorkspaceTab[] })
   const { chats } = useSideList(sid, s.sideTabs.length > 0);
   const list = useRef<HTMLDivElement>(null);
   const buttons = useRef(new Map<WorkspaceTab, HTMLButtonElement>());
+  const draggedTab = useRef<WorkspaceTab | null>(null);
+  const [insertion, setInsertion] = useState<{ tab: WorkspaceTab; edge: WorkspaceTabEdge } | null>(null);
+  const focusAfterMove = useRef<WorkspaceTab | null>(null);
+
+  useLayoutEffect(() => {
+    const tab = focusAfterMove.current;
+    if (!tab) return;
+    focusAfterMove.current = null;
+    const button = buttons.current.get(tab);
+    button?.focus();
+    button?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [s.workspaceTabOrder]);
 
   useEffect(() => {
     if (s.workspaceHidden) return;
@@ -141,8 +162,30 @@ export function Workspace({ s, tabs }: { s: SessionView; tabs: WorkspaceTab[] })
     else requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-composer-input]')?.focus());
   }
 
+  function finishDrag() {
+    draggedTab.current = null;
+    setInsertion(null);
+  }
+
+  function insertionEdge(event: DragEvent<HTMLDivElement>): WorkspaceTabEdge {
+    const { left, width } = event.currentTarget.getBoundingClientRect();
+    return event.clientX < left + width / 2 ? 'before' : 'after';
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, tab: WorkspaceTab) {
     const index = tabs.indexOf(tab);
+    if (event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+      if (step) {
+        event.preventDefault();
+        const target = tabs[index + step];
+        if (target) {
+          focusAfterMove.current = tab;
+          reorderWorkspaceTab(sid, tab, target, step < 0 ? 'before' : 'after');
+        }
+        return;
+      }
+    }
     const next =
       event.key === 'ArrowLeft'
         ? tabs[(index - 1 + tabs.length) % tabs.length]
@@ -196,7 +239,26 @@ export function Workspace({ s, tabs }: { s: SessionView; tabs: WorkspaceTab[] })
               <div
                 key={tab}
                 data-state={active === tab ? 'active' : 'inactive'}
-                className="panel-tab gap-1 pr-1.5 pl-2.5"
+                data-insert={insertion?.tab === tab ? insertion.edge : undefined}
+                className="workspace-tab panel-tab gap-1 pr-1.5 pl-2.5"
+                onDragOver={(event) => {
+                  if (!draggedTab.current || draggedTab.current === tab) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                  const edge = insertionEdge(event);
+                  setInsertion((current) => (current?.tab === tab && current.edge === edge ? current : { tab, edge }));
+                }}
+                onDragLeave={(event) => {
+                  if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+                  setInsertion((current) => (current?.tab === tab ? null : current));
+                }}
+                onDrop={(event) => {
+                  const source = draggedTab.current;
+                  if (!source || source === tab) return;
+                  event.preventDefault();
+                  reorderWorkspaceTab(sid, source, tab, insertionEdge(event));
+                  finishDrag();
+                }}
               >
                 <button
                   ref={(element) => {
@@ -208,9 +270,18 @@ export function Workspace({ s, tabs }: { s: SessionView; tabs: WorkspaceTab[] })
                   role="tab"
                   aria-selected={active === tab}
                   aria-controls={`${id}-panel`}
+                  aria-keyshortcuts={tabs.length > 1 ? 'Shift+ArrowLeft Shift+ArrowRight' : undefined}
                   tabIndex={active === tab ? 0 : -1}
                   title={title ?? label}
-                  className="flex h-full min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                  draggable={tabs.length > 1}
+                  className="flex h-full min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&[draggable=true]]:cursor-grab"
+                  onDragStart={(event) => {
+                    draggedTab.current = tab;
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData(WORKSPACE_TAB_DRAG_TYPE, tab);
+                    event.dataTransfer.setDragImage(event.currentTarget.parentElement ?? event.currentTarget, 16, 16);
+                  }}
+                  onDragEnd={finishDrag}
                   onClick={() => selectWorkspaceTab(sid, tab)}
                   onKeyDown={(event) => onKeyDown(event, tab)}
                 >
@@ -238,7 +309,7 @@ export function Workspace({ s, tabs }: { s: SessionView; tabs: WorkspaceTab[] })
           </IconBtn>
         </div>
       </div>
-      {tabs.map((tab) => {
+      {workspacePanelTabs(s, canTerminal).map((tab) => {
         const visible = !s.workspaceHidden && active === tab;
         let content;
         if (isSideChatTab(tab)) {

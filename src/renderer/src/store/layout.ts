@@ -67,29 +67,74 @@ export function writePanels(id: string, panels: Panels) {
 }
 
 const activeTabKey = (id: string) => `pd_workspace_tab:${id}`;
-const TAB_ORDER: readonly (keyof Panels | 'detail')[] = [
-  'progress',
-  'tasks',
-  'diff',
-  'preview',
-  'files',
-  'terminal',
-  'detail',
-];
+const tabOrderKey = (id: string) => `pd_workspace_tab_order:${id}`;
+const PANEL_ORDER: readonly (keyof Panels)[] = ['progress', 'tasks', 'diff', 'preview', 'files', 'terminal'];
+const isRegularTab = (tab: unknown): tab is keyof Panels => PANEL_ORDER.some((panel) => panel === tab);
 
-export function openWorkspaceTabs(s: SessionView, canTerminal: boolean): WorkspaceTab[] {
+/** Stable rendering order for panel contents, independent of the order of their buttons. */
+export function workspacePanelTabs(s: SessionView, canTerminal: boolean): WorkspaceTab[] {
   const work = s.meta.kind === 'work';
-  const tabs: WorkspaceTab[] = TAB_ORDER.filter((tab) => {
-    if (tab === 'detail') return !!s.detail;
+  const tabs: WorkspaceTab[] = PANEL_ORDER.filter((tab) => {
     if (!s.panels[tab]) return false;
     if (tab === 'progress') return work;
     if (tab === 'tasks') return true;
     return !work && (tab !== 'terminal' || canTerminal);
   });
+  if (s.detail) tabs.push('detail');
   if (s.sessionInfoOpen) tabs.push('sessionInfo');
   tabs.push(...s.sideTabs, ...s.workspaceResources.map((resource) => resource.id));
   if (s.workspaceNewOpen) tabs.push('new');
   return tabs;
+}
+
+export function openWorkspaceTabs(s: SessionView, canTerminal: boolean): WorkspaceTab[] {
+  const open = new Set(workspacePanelTabs(s, canTerminal));
+  return [...s.workspaceTabOrder.filter((tab) => open.delete(tab)), ...open];
+}
+
+export type WorkspaceTabEdge = 'before' | 'after';
+
+export function moveWorkspaceTab(
+  s: SessionView,
+  canTerminal: boolean,
+  tab: WorkspaceTab,
+  target: WorkspaceTab,
+  edge: WorkspaceTabEdge,
+): boolean {
+  const tabs = openWorkspaceTabs(s, canTerminal);
+  const from = tabs.indexOf(tab);
+  const to = tabs.indexOf(target);
+  if (from < 0 || to < 0 || from === to) return false;
+  const insertAt = to + (edge === 'after' ? 1 : 0) - (from < to ? 1 : 0);
+  if (from === insertAt) return false;
+
+  // Preserve the effective selection even when it was falling back to the first tab.
+  s.activeTab = selectedWorkspaceTab(s, tabs);
+  const open = new Set(tabs);
+  tabs.splice(from, 1);
+  tabs.splice(insertAt, 0, tab);
+  // Keep closed built-in panels in their remembered slots for when they're opened again.
+  const slots = [...new Set([...s.workspaceTabOrder.filter((item) => isRegularTab(item) || open.has(item)), ...tabs])];
+  let index = 0;
+  s.workspaceTabOrder = slots.map((item) => (open.has(item) ? tabs[index++] : item));
+  return true;
+}
+
+export function readWorkspaceTabOrder(id: string): WorkspaceTab[] {
+  try {
+    const saved: unknown = JSON.parse(store.getItem(tabOrderKey(id)) ?? 'null');
+    return Array.isArray(saved) ? [...new Set(saved.filter(isRegularTab))] : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeWorkspaceTabOrder(id: string, tabs: readonly WorkspaceTab[]) {
+  try {
+    store.setItem(tabOrderKey(id), JSON.stringify(tabs.filter(isRegularTab)));
+  } catch {
+    // Storage may be unavailable.
+  }
 }
 
 export function selectedWorkspaceTab(s: SessionView, tabs: readonly WorkspaceTab[]): WorkspaceTab | null {
@@ -106,6 +151,7 @@ export function closeWorkspaceTab(s: SessionView, tab: WorkspaceTab, canTerminal
   const before = openWorkspaceTabs(s, canTerminal);
   const wasSelected = selectedWorkspaceTab(s, before) === tab;
   remove();
+  if (!isRegularTab(tab)) s.workspaceTabOrder = s.workspaceTabOrder.filter((item) => item !== tab);
   const remaining = openWorkspaceTabs(s, canTerminal);
   if (wasSelected) s.activeTab = remaining[before.indexOf(tab)] ?? remaining.at(-1) ?? null;
   if (!remaining.length) s.workspaceExpanded = false;
@@ -114,7 +160,7 @@ export function closeWorkspaceTab(s: SessionView, tab: WorkspaceTab, canTerminal
 export function readWorkspaceTab(id: string): WorkspaceTab | null {
   try {
     const saved = store.getItem(activeTabKey(id));
-    return TAB_ORDER.find((tab) => tab !== 'detail' && tab === saved) ?? null;
+    return isRegularTab(saved) ? saved : null;
   } catch {
     return null;
   }
@@ -122,8 +168,7 @@ export function readWorkspaceTab(id: string): WorkspaceTab | null {
 
 export function writeWorkspaceTab(id: string, tab: WorkspaceTab | null) {
   // Transient tabs don't overwrite the last regular selection.
-  if (tab === 'detail' || tab === 'sessionInfo' || tab === 'new' || isSideChatTab(tab) || isWorkspaceResource(tab))
-    return;
+  if (tab && !isRegularTab(tab)) return;
   try {
     if (tab) store.setItem(activeTabKey(id), tab);
     else store.removeItem(activeTabKey(id));
@@ -136,6 +181,7 @@ export function forgetPanels(id: string) {
   try {
     store.removeItem(activeTabKey(id));
     store.removeItem(panelsKey(id));
+    store.removeItem(tabOrderKey(id));
   } catch {
     // Nothing to do: the entry is unreachable once the session is gone.
   }
