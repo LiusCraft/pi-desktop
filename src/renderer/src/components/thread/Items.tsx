@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowUpRightIcon,
   BookmarkIcon,
@@ -1255,6 +1255,8 @@ const ToolRow = memo(function ToolRow({ sid, tool, rowIds }: { sid: string; tool
   );
 });
 
+const TOOL_GROUP_PREVIEW_ROWS = 10;
+
 export const GroupItem = memo(function GroupItem({
   sid,
   item,
@@ -1265,8 +1267,12 @@ export const GroupItem = memo(function GroupItem({
   view: string;
 }) {
   const t = useT();
+  const toolListId = useId();
+  const [showAllTools, setShowAllTools] = useState(false);
   const thoughts = view === 'normal' ? [] : item.thoughts;
   if (!item.tools.length && !thoughts.length) return null;
+  const hiddenCount = Math.max(0, item.tools.length - TOOL_GROUP_PREVIEW_ROWS);
+  const visibleTools = !showAllTools && hiddenCount > 0 ? item.tools.slice(-TOOL_GROUP_PREVIEW_ROWS) : item.tools;
   const running =
     item.tools.find((tool) => tool.status === 'running' && tool.parentToolCallId) ??
     item.tools.find((tool) => tool.status === 'running');
@@ -1309,7 +1315,13 @@ export const GroupItem = memo(function GroupItem({
         </TraceCollapsible>
       ))}
       {item.tools.length > 0 && (
-        <TraceCollapsible open={item.open} onOpenChange={() => toggleGroup(sid, item.key)}>
+        <TraceCollapsible
+          open={item.open}
+          onOpenChange={(open) => {
+            if (!open) setShowAllTools(false);
+            toggleGroup(sid, item.key);
+          }}
+        >
           <TraceCollapsibleTrigger title={label}>
             <TraceLine status={running ? 'running' : undefined}>
               <TraceIcon>
@@ -1324,11 +1336,35 @@ export const GroupItem = memo(function GroupItem({
             </TraceLine>
           </TraceCollapsibleTrigger>
           <TraceCollapsibleContent>
-            <Trace className="gap-1.5">
-              {item.tools.map((tool) => (
-                <ToolRow key={tool.id} sid={sid} tool={tool} rowIds={scriptRows.get(tool.id)} />
-              ))}
-            </Trace>
+            <div className="relative">
+              <Trace id={toolListId} className="gap-1.5">
+                {visibleTools.map((tool) => (
+                  <ToolRow key={tool.id} sid={sid} tool={tool} rowIds={scriptRows.get(tool.id)} />
+                ))}
+              </Trace>
+              {hiddenCount > 0 && (
+                <div
+                  className={cn(
+                    'pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center',
+                    !showAllTools &&
+                      'before:absolute before:inset-x-0 before:bottom-0 before:h-10 before:bg-linear-to-b before:from-transparent before:to-background/85',
+                  )}
+                >
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="pointer-events-auto relative bg-background/85 hover:bg-background"
+                    aria-controls={toolListId}
+                    aria-expanded={showAllTools}
+                    onClick={() => setShowAllTools((all) => !all)}
+                  >
+                    {t(showAllTools ? 'group.showLess' : 'group.showMore', { n: hiddenCount })}
+                    <ChevronDownIcon aria-hidden="true" className={cn(showAllTools && 'rotate-180')} />
+                  </Button>
+                </div>
+              )}
+            </div>
           </TraceCollapsibleContent>
         </TraceCollapsible>
       )}
