@@ -17,7 +17,7 @@ vi.mock('@pierre/trees/react', async (importOriginal) => ({
 
 const { PathTree } = await import('../src/renderer/src/components/workspace/PathTree');
 const meta = { id: 'tree', kind: 'code', cwd: '/project' } as SessionMeta;
-const onOpen = vi.fn();
+const onOpen = vi.fn<(path: string) => void>();
 
 beforeEach(() => {
   invoke.mockImplementation(async (channel) => {
