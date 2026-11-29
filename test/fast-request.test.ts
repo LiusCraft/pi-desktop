@@ -124,7 +124,11 @@ describe('OpenAI Fast requests', () => {
       undefined,
       undefined,
     ]);
-    expect(sent[0]).toMatchObject({ reasoning: { effort: 'high' }, marker: true });
+    // Pi can normalize reasoning effort per model; Fast should leave the serialized reasoning alone.
+    const standardReasoning = sent.at(-1)?.reasoning;
+    expect(standardReasoning?.effort).toEqual(expect.any(String));
+    expect(sent[0].reasoning).toEqual(standardReasoning);
+    expect(sent[0].marker).toBe(true);
     expect(fast.usage.cost.total).toBeCloseTo(2 * standard.usage.cost.total, 10);
     expect(standard.usage.cost.total).toBeGreaterThan(0);
   });
