@@ -152,7 +152,7 @@ function renderItem(
     case 'user':
       return <UserItem sid={sid} item={item} quoted={quoted} />;
     case 'text':
-      return <TextItem item={item} />;
+      return <TextItem sid={sid} item={item} />;
     case 'bash':
       return <BashItem item={item} />;
     case 'note':
