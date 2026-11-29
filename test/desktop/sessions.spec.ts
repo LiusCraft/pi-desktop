@@ -206,6 +206,57 @@ test('workspace tabs can be reordered with the keyboard and remember their order
   await expect(dock.getByRole('tab', { name: 'Background tasks', selected: true })).toBeFocused();
 });
 
+test('restores the Files tab and refreshes the open preview and Changes after a session edit', async () => {
+  await startSession('你好');
+  const rewind = page.getByRole('button', { name: 'Rewind to here', exact: true });
+  await expect(rewind).toBeEnabled();
+
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+d' : 'Control+d');
+  await expect(page.getByRole('tabpanel', { name: 'Changes' })).toBeVisible();
+  await addWorkspaceTab('Files');
+  const files = page.getByRole('tabpanel', { name: 'Files' });
+  const fileRow = (relativePath: string) => files.locator(`[data-item-path="${relativePath}"]`);
+  await expect(fileRow('src/')).toBeVisible();
+
+  // Reload evicts the in-memory file list but restores the open workspace tabs.
+  await page.reload();
+  await expect(files).toBeVisible();
+  await expect(fileRow('src/')).toBeVisible();
+  const src = fileRow('src/');
+  const components = fileRow('src/components/');
+  const tests = fileRow('tests/');
+  await src.click();
+  await components.click();
+  await expect(src).toHaveAttribute('aria-expanded', 'true');
+  await expect(components).toHaveAttribute('aria-expanded', 'true');
+  await expect(tests).toHaveAttribute('aria-expanded', 'false');
+  await fileRow('src/styles.css').dblclick();
+  const newFile = fileRow('src/components/ThemeToggle.jsx');
+  await expect(newFile).toHaveCount(0);
+  const preview = files.locator('.review-code');
+  await expect(preview.getByText('--fg: #1a1a1a;', { exact: true })).toBeVisible();
+
+  const input = page.locator('textarea[data-composer-input]');
+  await input.fill('添加深色模式');
+  await input.press('Enter');
+  await expect(preview.getByText("[data-theme='dark'] {", { exact: true })).toBeVisible({ timeout: 45_000 });
+  await expect(files.getByRole('tab', { name: /^styles\.css/ })).toHaveAttribute('aria-selected', 'true');
+  // The new file appears without re-expanding any folders or filtering the tree.
+  await expect(newFile).toBeVisible();
+  await expect(src).toHaveAttribute('aria-expanded', 'true');
+  await expect(components).toHaveAttribute('aria-expanded', 'true');
+  await expect(tests).toHaveAttribute('aria-expanded', 'false');
+
+  const dock = page.getByRole('tablist', { name: 'Panels' });
+  await dock.getByRole('tab', { name: 'Changes', exact: true }).click();
+  const diff = page.getByRole('tabpanel', { name: 'Changes' });
+  await expect(
+    diff.getByRole('navigation', { name: 'Changed files' }).locator('[data-item-path="src/styles.css"]'),
+  ).toBeVisible();
+  await expect(diff.locator('.review-code').getByText("[data-theme='dark'] {", { exact: true })).toBeVisible();
+  await expect(rewind.last()).toBeEnabled({ timeout: 45_000 });
+});
+
 test('Code settings move and disable the PR Bar without a reload', async () => {
   await startSession('添加深色模式');
   await expect(page.getByRole('button', { name: 'Rewind to here', exact: true })).toBeEnabled({ timeout: 60_000 });

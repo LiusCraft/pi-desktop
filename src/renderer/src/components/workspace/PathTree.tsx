@@ -36,6 +36,19 @@ const FLAT_SLASH = '∕';
 const toRow = (path: string, flat: boolean) => (flat ? path.replaceAll('/', FLAT_SLASH) : path);
 const fromRow = (path: string, flat: boolean) => (flat ? path.replaceAll(FLAT_SLASH, '/') : path);
 
+/** A directory can survive a refresh even if all the files inside it changed. */
+function directoryPaths(rows: readonly string[]) {
+  const paths = new Set<string>();
+  for (const row of rows) {
+    for (let slash = row.lastIndexOf('/'); slash > 0; slash = row.lastIndexOf('/', slash - 1)) {
+      const path = row.slice(0, slash + 1);
+      if (paths.has(path)) break;
+      paths.add(path);
+    }
+  }
+  return paths;
+}
+
 /** The row a DOM event came from, read off the row's own attributes (the rows live in a shadow root). */
 function rowOf(event: Event, flat: boolean): RowTarget | null {
   for (const node of event.composedPath()) {
@@ -111,11 +124,29 @@ export function PathTree({
   });
 
   const pathKey = rows.join('\n');
-  const first = useRef(true);
+  const appliedPathKey = useRef(pathKey);
   useEffect(() => {
-    if (first.current) return void (first.current = false);
-    model.resetPaths(rows);
-  }, [pathKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (appliedPathKey.current === pathKey) return;
+    appliedPathKey.current = pathKey;
+    if (flat) return model.resetPaths(rows);
+
+    // Search temporarily changes which folders are open. Snapshot the unfiltered tree instead.
+    const query = model.getSearchValue();
+    if (query) model.setSearch('');
+    const expanded: string[] = [];
+    const collapsed: string[] = [];
+    for (const path of directoryPaths(rows)) {
+      const folder = model.getItem(path);
+      if (folder && 'isExpanded' in folder) (folder.isExpanded() ? expanded : collapsed).push(path);
+    }
+    model.resetPaths(rows, { initialExpandedPaths: expanded });
+    // The reset can also open parents of expanded folders (or default all folders to open in Changes).
+    for (const path of collapsed) {
+      const folder = model.getItem(path);
+      if (folder && 'isExpanded' in folder && folder.isExpanded()) folder.collapse();
+    }
+    if (query) model.setSearch(query);
+  }, [flat, model, pathKey, rows]);
   useEffect(() => model.setGitStatus(gitStatus), [model, gitStatus]);
   useEffect(() => {
     if (!selected) return;

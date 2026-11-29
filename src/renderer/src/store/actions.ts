@@ -244,6 +244,7 @@ function flushEvents() {
           break;
         case 'task':
           applyTaskUpdate(s, ev.update);
+          if (ev.update.state !== 'running') effects.push([s.meta.id, { scheduleChanges: true }]);
           break;
         case 'ui_request': {
           const r = addUiRequest(s, ev.request, view);
@@ -646,6 +647,7 @@ export async function openSession(id: string, fresh = false) {
   if (!fresh && view === 'code') await ensureInteractiveProject(s.meta.projectPath);
   if (s.loaded && !fresh) {
     void revalidateSession(id);
+    if (view === 'code' && getApp().sessions[id]?.panels.files) void loadFiles(id);
     return;
   }
   try {
@@ -680,7 +682,11 @@ export async function openSession(id: string, fresh = false) {
       for (const req of r.pending) addUiRequest(x, req, st.prefs.viewMode);
     });
     void loadCommands(id);
-    if (s.meta.kind === 'code') void loadChanges(id);
+    if (view === 'code') {
+      void loadChanges(id);
+      // A restored Files tab did not go through togglePanel. Wait for open to prepare its worktree.
+      if (getApp().sessions[id]?.panels.files) void loadFiles(id);
+    }
   } catch (err) {
     setApp((st) => {
       const x = st.sessions[id];
@@ -1505,7 +1511,10 @@ export async function userMessageAction(id: string, entryId: string, action: 're
         label: t(action === 'rewind' ? 'act.rewoundMessage' : 'act.branchStart'),
       });
     if (restoreDraft && draft.notice) drafts.error(sessionDraftKey(session.meta.id), draft.notice);
-    if (session.meta.kind === 'code') void loadChanges(session.meta.id);
+    if (session.meta.kind === 'code') {
+      void loadChanges(session.meta.id);
+      if (action === 'rewind') void refreshFiles(session.meta.id, true);
+    }
     // Navigate only if the user has stayed on the source session during the request.
     if (getApp().current === id) await openSession(session.meta.id);
   } catch (err) {
@@ -1690,36 +1699,23 @@ export async function openFileRef(path: string, line?: number, fallbackImage?: s
     const d = session?.meta.kind === 'work' ? session.detail : session?.fileDetail;
     return request === fileRequest && getApp().current === id && d?.type === 'file' && d.path === rel;
   };
+  const detail = await readFileDetail(id, rel, target, fallbackImage);
+  if (stillShowing()) updateSession(id, (v) => setFileDetail(v, detail));
+}
+
+async function readFileDetail(id: string, path: string, line: number, fallbackImage?: string): Promise<FileDetail> {
+  const detail: FileDetail = { type: 'file', path, line, loading: false };
   try {
-    if (IMAGE_FILE.test(rel) || fallbackImage) {
-      const image = (await call('sessions:readImage', id, rel).catch(() => null))?.src ?? fallbackImage ?? null;
-      if (stillShowing())
-        updateSession(id, (v) => setFileDetail(v, { type: 'file', path: rel, line: target, loading: false, image }));
-      return;
-    }
-    if (MEDIA_FILE.test(rel)) {
-      const media = (await call('sessions:readMedia', id, rel).catch(() => null)) ?? null;
-      if (stillShowing())
-        updateSession(id, (v) =>
-          setFileDetail(v, {
-            type: 'file',
-            path: rel,
-            line: target,
-            loading: false,
-            media: media && { kind: media.kind, src: media.src },
-          }),
-        );
-      return;
-    }
-    const text = await call('sessions:readFile', id, rel);
-    if (stillShowing())
-      updateSession(id, (v) => setFileDetail(v, { type: 'file', path: rel, line: target, loading: false, text }));
+    if (IMAGE_FILE.test(path) || fallbackImage) {
+      detail.image = (await call('sessions:readImage', id, path).catch(() => null))?.src ?? fallbackImage ?? null;
+    } else if (MEDIA_FILE.test(path)) {
+      const media = await call('sessions:readMedia', id, path).catch(() => null);
+      detail.media = media && { kind: media.kind, src: media.src };
+    } else detail.text = await call('sessions:readFile', id, path);
   } catch (err) {
-    if (stillShowing())
-      updateSession(id, (v) =>
-        setFileDetail(v, { type: 'file', path: rel, line: target, loading: false, error: errText(err) }),
-      );
+    detail.error = errText(err);
   }
+  return detail;
 }
 /** Keep a previewed file's tab (a double click on the tab or the file). */
 export function pinFileTab(id: string, path: string) {
@@ -1862,7 +1858,11 @@ function scheduleChanges(id: string) {
   clearTimeout(changeTimers.get(id));
   changeTimers.set(
     id,
-    setTimeout(() => void loadChanges(id), 250),
+    setTimeout(() => {
+      changeTimers.delete(id);
+      void loadChanges(id);
+      void refreshFiles(id, true);
+    }, 250),
   );
 }
 const changesKey = (files: ChangedFile[]) =>
@@ -1894,15 +1894,56 @@ export async function setDiffBase(id: string, ref: string) {
   }
 }
 
-export async function loadFiles(id: string, force = false) {
+const fileListRequests = new Map<string, symbol>();
+export async function loadFiles(id: string, force = false, quiet = false) {
   const s = getApp().sessions[id];
   if (!s || (s.files && !force)) return;
+  const request = Symbol();
+  fileListRequests.set(id, request);
   try {
     const files = await call('sessions:files', id);
-    updateSession(id, (v) => void (v.files = files));
+    if (fileListRequests.get(id) !== request) return;
+    updateSession(id, (v) => {
+      if (v.files?.length !== files.length || files.some((path, i) => path !== v.files?.[i])) v.files = files;
+    });
   } catch (err) {
-    fail(err);
+    if (!quiet && fileListRequests.get(id) === request) fail(err);
+  } finally {
+    if (fileListRequests.get(id) === request) fileListRequests.delete(id);
   }
+}
+
+const previewRefreshes = new WeakMap<FileDetail, symbol>();
+
+/** Re-read the Files tab without reopening the preview, moving tabs, or jumping to a line. */
+export async function refreshFiles(id: string, quiet = false) {
+  const s = getApp().sessions[id];
+  if (!s?.panels.files || isWork(s)) return;
+  const listing = loadFiles(id, true, quiet);
+  const shown = s.fileDetail;
+  if (shown && !shown.loading) {
+    const request = Symbol();
+    previewRefreshes.set(shown, request);
+    const next = await readFileDetail(
+      id,
+      shown.path,
+      shown.line,
+      !IMAGE_FILE.test(shown.path) ? (shown.image ?? undefined) : undefined,
+    );
+    // The user may have opened another file (even the same path again) while this read was pending.
+    if (
+      previewRefreshes.get(shown) === request &&
+      getApp().sessions[id]?.fileDetail === shown &&
+      (next.text !== shown.text ||
+        next.image !== shown.image ||
+        next.error !== shown.error ||
+        next.media?.kind !== shown.media?.kind ||
+        next.media?.src !== shown.media?.src)
+    ) {
+      updateSession(id, (v) => void (v.fileDetail = next));
+    }
+  }
+  await listing;
 }
 
 export async function refreshStats(id: string) {
