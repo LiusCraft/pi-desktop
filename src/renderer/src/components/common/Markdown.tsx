@@ -1,5 +1,5 @@
 import { t as tr, useT } from '@/lib/i18n';
-import { memo, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { createAnimatePlugin } from 'streamdown';
@@ -186,6 +186,39 @@ const components: Components = {
 
 const urlTransform = (url: string) => (url.startsWith(FILE_SCHEME) ? url : defaultUrlTransform(url));
 
+function relativeImagePath(src: string) {
+  try {
+    const path = decodeURIComponent(src);
+    return path && !/^(?:[/\\]|[a-z][a-z\d+.-]*:)/i.test(path) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+function SessionMarkdownImage({ sid, path, alt, title }: { sid: string; path: string; alt: string; title?: string }) {
+  const t = useT();
+  const [src, setSrc] = useState<string | null>();
+  useEffect(() => {
+    let active = true;
+    call('sessions:readImage', sid, path).then(
+      (image) => {
+        if (active) setSrc(image?.src ?? null);
+      },
+      () => {
+        if (active) setSrc(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [sid, path]);
+
+  if (src === undefined) return null;
+  if (!src)
+    return <span className="text-sm text-muted-foreground">{t('md.imageUnavailable', { name: alt || path })}</span>;
+  return <img src={src} alt={alt} title={title} className="max-w-full rounded-md" onError={() => setSrc(null)} />;
+}
+
 /** Each arriving chunk fades in as a whole (no per-character stagger); Chinese has no spaces, so it splits by character. */
 const FADE = { animation: 'rise', duration: 600, easing: 'ease-out', sep: 'char', stagger: 0 } as const;
 
@@ -195,12 +228,25 @@ export const Markdown = memo(function Markdown({
   className,
   children,
   animate,
+  sessionId,
 }: {
   text: string;
   className?: string;
   children?: ReactNode;
   animate?: boolean;
+  sessionId?: string;
 }) {
+  const markdownComponents = useMemo<Components>(() => {
+    if (!sessionId) return components;
+    return {
+      ...components,
+      img({ src, alt = '', title }) {
+        const path = typeof src === 'string' ? relativeImagePath(src) : null;
+        if (path) return <SessionMarkdownImage key={path} sid={sessionId} path={path} alt={alt} title={title} />;
+        return <img src={src || undefined} alt={alt} title={title} />;
+      },
+    };
+  }, [sessionId]);
   // The plugin remembers how much text was already shown, so it lives as long as the component.
   const fade = useMemo(() => createAnimatePlugin(FADE), []);
   useLayoutEffect(() => fade.commit());
@@ -209,7 +255,7 @@ export const Markdown = memo(function Markdown({
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkTrimAutolinks, remarkFileRefs]}
         rehypePlugins={animate ? [fade.rehypePlugin] : undefined}
-        components={components}
+        components={markdownComponents}
         urlTransform={urlTransform}
       >
         {text}

@@ -163,10 +163,9 @@ function currentGroup(s: SessionView, view: ViewMode) {
   return push<ItemOf<'group'>>(s, { kind: 'group', key: newKey(), thoughts: [], tools: [], open: verbose(view) }, view);
 }
 
-function finishThought(step: ThinkStep, view: ViewMode) {
+function finishThought(step: ThinkStep) {
   step.done = true;
-  step.secs = Math.max(1, Math.round((Date.now() - step.t0) / 1000));
-  if (!step.userToggled) step.open = verbose(view);
+  step.elapsedMs = Math.max(0, Date.now() - step.t0);
 }
 
 // ------------------------------------------------------------ tools
@@ -541,7 +540,7 @@ function assistantDelta(s: SessionView, ame: any, view: ViewMode) {
   };
   const addThought = () => {
     const g = currentGroup(s, view);
-    g.thoughts.push({ text: '', done: false, t0: Date.now(), open: true });
+    g.thoughts.push({ text: '', done: false, t0: Date.now() });
     c.thinkGroup = g.key;
     c.thinkIndex = g.thoughts.length - 1;
   };
@@ -566,7 +565,7 @@ function assistantDelta(s: SessionView, ame: any, view: ViewMode) {
       const step = thought();
       if (step) {
         step.text = ame.content ?? step.text;
-        finishThought(step, view);
+        finishThought(step);
       }
       break;
     }
@@ -703,7 +702,7 @@ export function applyPiEvent(s: SessionView, ev: PiEvent, view: ViewMode): Effec
         }
         const g = findByKey(s, c?.thinkGroup);
         const step = g?.kind === 'group' ? g.thoughts[c!.thinkIndex] : undefined;
-        if (step && !step.done) finishThought(step, view);
+        if (step && !step.done) finishThought(step);
         const output = Number(m.usage?.output);
         if (c) {
           // Deltas provide a live estimate; replace that estimate with the provider's final count.
@@ -836,7 +835,7 @@ export function settle(s: SessionView, aborted: boolean, view: ViewMode): Effect
   for (const item of s.items) {
     if (item.kind === 'text' && item.live) item.live = false;
     if (item.kind === 'group') {
-      for (const step of item.thoughts) if (!step.done) finishThought(step, view);
+      for (const step of item.thoughts) if (!step.done) finishThought(step);
       for (const t of item.tools) {
         if (t.bg) continue; // background tasks outlive the turn
         if (t.status === 'running') t.status = 'denied';
@@ -1055,12 +1054,7 @@ function appendMessages(s: SessionView, messages: AgentMessage[], view: ViewMode
       for (const output of m.nestedFileOutputs ?? []) recordNestedOutput(s, output);
       for (const b of Array.isArray(m.content) ? m.content : []) {
         if (b.type === 'thinking' && b.thinking) {
-          let g = s.items.at(-1);
-          if (g?.kind !== 'group') {
-            g = { kind: 'group', key: newKey(), thoughts: [], tools: [], open: verbose(view) };
-            s.items.push(g);
-          }
-          g.thoughts.push({ text: b.thinking, done: true, t0: 0, open: verbose(view) });
+          currentGroup(s, view).thoughts.push({ text: b.thinking, done: true, t0: 0 });
         } else if (b.type === 'text' && b.text)
           s.items.push({ kind: 'text', key: newKey(), text: b.text, live: false });
         else if (b.type === 'toolCall') {
@@ -1135,12 +1129,10 @@ export function collapsedItems(items: Item[]) {
   return { hidden, before };
 }
 
-/** Re-fold groups and thoughts for a new transcript view, keeping what the user toggled. */
+/** Re-fold tool lists for a new transcript view, keeping what the user toggled. */
 export function applyViewMode(s: SessionView, view: ViewMode) {
   for (const i of s.items) {
-    if (i.kind !== 'group') continue;
-    if (!i.userToggled) i.open = verbose(view);
-    for (const step of i.thoughts) if (!step.userToggled) step.open = verbose(view);
+    if (i.kind === 'group' && !i.userToggled) i.open = verbose(view);
   }
 }
 

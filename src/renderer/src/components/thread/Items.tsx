@@ -1,4 +1,4 @@
-import { memo, useId, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowUpRightIcon,
   BookmarkIcon,
@@ -685,9 +685,9 @@ export const SuggestItem = memo(function SuggestItem({ sid, item }: { sid: strin
 
 // ------------------------------------------------------------ assistant text and notes
 
-export const TextItem = memo(function TextItem({ item }: { item: ItemOf<'text'> }) {
+export const TextItem = memo(function TextItem({ sid, item }: { sid: string; item: ItemOf<'text'> }) {
   return (
-    <Markdown text={item.text} animate={!!item.live}>
+    <Markdown text={item.text} animate={!!item.live} sessionId={sid}>
       {item.live && <span className="ml-0.5 inline-block size-2 animate-pulse rounded-full bg-primary align-middle" />}
     </Markdown>
   );
@@ -951,12 +951,10 @@ function toggleTool(sid: string, id: string) {
     if (found) found.tool.open = !found.tool.open;
   });
 }
-function toggleThought(sid: string, key: string, index: number, open: boolean) {
+function setThoughtsOpen(sid: string, key: string, open: boolean) {
   updateSession(sid, (v) => {
     const g = findByKey(v, key);
-    if (g?.kind !== 'group' || !g.thoughts[index]) return;
-    g.thoughts[index].open = open;
-    g.thoughts[index].userToggled = true;
+    if (g?.kind === 'group') g.thoughtsOpen = open;
   });
 }
 
@@ -1255,7 +1253,124 @@ const ToolRow = memo(function ToolRow({ sid, tool, rowIds }: { sid: string; tool
   );
 });
 
-const TOOL_GROUP_PREVIEW_ROWS = 10;
+const TOOL_PREVIEW_ROWS = 10;
+const THOUGHT_PREVIEW_LINES = 10;
+const thoughtSeconds = (elapsedMs: number) => Math.max(1, Math.round(elapsedMs / 1000));
+
+function RecentTraceRows<T>({
+  rows,
+  showAll,
+  onShowAllChange,
+  renderRow,
+}: {
+  rows: readonly T[];
+  showAll: boolean;
+  onShowAllChange: (showAll: boolean) => void;
+  renderRow: (row: T, index: number) => ReactNode;
+}) {
+  const t = useT();
+  const listId = useId();
+  const olderCount = Math.max(0, rows.length - TOOL_PREVIEW_ROWS);
+  const first = showAll ? 0 : olderCount;
+  return (
+    <div className="relative">
+      <Trace id={listId} className="gap-1.5">
+        {rows.slice(first).map((row, i) => renderRow(row, first + i))}
+      </Trace>
+      {olderCount > 0 && (
+        <div
+          className={cn(
+            'pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center',
+            !showAll &&
+              'before:absolute before:inset-x-0 before:bottom-0 before:h-10 before:bg-linear-to-b before:from-transparent before:to-background/85',
+          )}
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="pointer-events-auto relative bg-background/85 hover:bg-background"
+            aria-controls={listId}
+            aria-expanded={showAll}
+            onClick={() => onShowAllChange(!showAll)}
+          >
+            {t(showAll ? 'group.showLess' : 'group.showMore', { n: olderCount })}
+            <ChevronDownIcon aria-hidden="true" className={cn(showAll && 'rotate-180')} />
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ThoughtPreview({ thoughts }: { thoughts: ItemOf<'group'>['thoughts'] }) {
+  const t = useT();
+  const id = useId();
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current!;
+    const body = bodyRef.current!;
+    const measure = () => {
+      const lineHeight = Number.parseFloat(getComputedStyle(viewport).lineHeight);
+      const tooTall = body.getBoundingClientRect().height > lineHeight * THOUGHT_PREVIEW_LINES;
+      setOverflows(tooTall);
+      if (!tooTall) setShowAll(false);
+    };
+    // Observe the full body, not just the clipped viewport: streaming can grow it without moving the viewport.
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <>
+      <div
+        id={id}
+        ref={viewportRef}
+        className="flex flex-col justify-end overflow-clip text-sm"
+        style={{ maxHeight: showAll ? undefined : `${THOUGHT_PREVIEW_LINES}lh` }}
+      >
+        <div ref={bodyRef} className="space-y-1.5 shrink-0">
+          {thoughts.map((step, index) => (
+            <div key={index} className="space-y-1">
+              <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
+                <span aria-hidden="true" className="flex-1 border-t border-divider" />
+                {!step.done
+                  ? t('tool.thinking')
+                  : step.elapsedMs !== undefined && t('tool.wallTime', { secs: thoughtSeconds(step.elapsedMs) })}
+              </div>
+              {step.text && (
+                <p data-selectable className="whitespace-pre-wrap">
+                  {step.text}
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+      {overflows && (
+        <div className="mt-1 flex justify-center">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            aria-controls={id}
+            aria-expanded={showAll}
+            onClick={() => setShowAll(!showAll)}
+          >
+            {t(showAll ? 'group.showLess' : 'group.showFullThought')}
+            <ChevronDownIcon aria-hidden="true" className={cn(showAll && 'rotate-180')} />
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
 
 export const GroupItem = memo(function GroupItem({
   sid,
@@ -1267,12 +1382,15 @@ export const GroupItem = memo(function GroupItem({
   view: string;
 }) {
   const t = useT();
-  const toolListId = useId();
   const [showAllTools, setShowAllTools] = useState(false);
-  const thoughts = view === 'normal' ? [] : item.thoughts;
+  const thoughts = view === 'normal' ? [] : item.thoughts.filter((step) => step.text || !step.done);
   if (!item.tools.length && !thoughts.length) return null;
-  const hiddenCount = Math.max(0, item.tools.length - TOOL_GROUP_PREVIEW_ROWS);
-  const visibleTools = !showAllTools && hiddenCount > 0 ? item.tools.slice(-TOOL_GROUP_PREVIEW_ROWS) : item.tools;
+  const thinking = thoughts.some((step) => !step.done);
+  const thoughtsOpen = item.thoughtsOpen ?? (thinking || view === 'verbose');
+  const elapsedMs = thoughts.reduce<number | undefined>(
+    (sum, step) => (step.elapsedMs === undefined ? sum : (sum ?? 0) + step.elapsedMs),
+    undefined,
+  );
   const running =
     item.tools.find((tool) => tool.status === 'running' && tool.parentToolCallId) ??
     item.tools.find((tool) => tool.status === 'running');
@@ -1287,33 +1405,27 @@ export const GroupItem = memo(function GroupItem({
   const label = running ? `${toolLabel(running)}…` : groupSummary(item.tools);
   return (
     <Trace>
-      {thoughts.map((step, i) => (
-        <TraceCollapsible
-          key={i}
-          open={!!step.open}
-          onOpenChange={(open) => (open !== !!step.open ? toggleThought(sid, item.key, i, open) : undefined)}
-        >
+      {thoughts.length > 0 && (
+        <TraceCollapsible open={thoughtsOpen} onOpenChange={(open) => setThoughtsOpen(sid, item.key, open)}>
           <TraceCollapsibleTrigger>
-            <TraceLine status={step.done ? undefined : 'running'}>
+            <TraceLine status={thinking ? 'running' : undefined}>
               <TraceIcon>
                 <BrainIcon />
               </TraceIcon>
               <TraceTitle>
-                {step.done
-                  ? step.secs
-                    ? t('tool.thoughtFor', { secs: step.secs })
-                    : t('tool.thought')
-                  : t('tool.thinking')}
+                {thinking
+                  ? t('tool.thinking')
+                  : elapsedMs === undefined
+                    ? t('tool.thought')
+                    : t('tool.thoughtFor', { secs: thoughtSeconds(elapsedMs) })}
               </TraceTitle>
             </TraceLine>
           </TraceCollapsibleTrigger>
           <TraceCollapsibleContent>
-            <div data-selectable className="text-sm whitespace-pre-wrap">
-              {step.text}
-            </div>
+            <ThoughtPreview thoughts={thoughts} />
           </TraceCollapsibleContent>
         </TraceCollapsible>
-      ))}
+      )}
       {item.tools.length > 0 && (
         <TraceCollapsible
           open={item.open}
@@ -1336,35 +1448,12 @@ export const GroupItem = memo(function GroupItem({
             </TraceLine>
           </TraceCollapsibleTrigger>
           <TraceCollapsibleContent>
-            <div className="relative">
-              <Trace id={toolListId} className="gap-1.5">
-                {visibleTools.map((tool) => (
-                  <ToolRow key={tool.id} sid={sid} tool={tool} rowIds={scriptRows.get(tool.id)} />
-                ))}
-              </Trace>
-              {hiddenCount > 0 && (
-                <div
-                  className={cn(
-                    'pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center',
-                    !showAllTools &&
-                      'before:absolute before:inset-x-0 before:bottom-0 before:h-10 before:bg-linear-to-b before:from-transparent before:to-background/85',
-                  )}
-                >
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    className="pointer-events-auto relative bg-background/85 hover:bg-background"
-                    aria-controls={toolListId}
-                    aria-expanded={showAllTools}
-                    onClick={() => setShowAllTools((all) => !all)}
-                  >
-                    {t(showAllTools ? 'group.showLess' : 'group.showMore', { n: hiddenCount })}
-                    <ChevronDownIcon aria-hidden="true" className={cn(showAllTools && 'rotate-180')} />
-                  </Button>
-                </div>
-              )}
-            </div>
+            <RecentTraceRows
+              rows={item.tools}
+              showAll={showAllTools}
+              onShowAllChange={setShowAllTools}
+              renderRow={(tool) => <ToolRow key={tool.id} sid={sid} tool={tool} rowIds={scriptRows.get(tool.id)} />}
+            />
           </TraceCollapsibleContent>
         </TraceCollapsible>
       )}

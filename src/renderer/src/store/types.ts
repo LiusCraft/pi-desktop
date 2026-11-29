@@ -26,9 +26,7 @@ export interface ThinkStep {
   text: string;
   done: boolean;
   t0: number;
-  secs?: number;
-  open: boolean;
-  userToggled?: boolean;
+  elapsedMs?: number;
 }
 
 export type Item =
@@ -84,7 +82,16 @@ export type Item =
       error?: string;
     }
   | { kind: 'note'; key: string; text: string; level?: 'error' }
-  | { kind: 'group'; key: string; thoughts: ThinkStep[]; tools: ToolState[]; open: boolean; userToggled?: boolean }
+  | {
+      kind: 'group';
+      key: string;
+      thoughts: ThinkStep[];
+      tools: ToolState[];
+      open: boolean;
+      userToggled?: boolean;
+      /** Explicit fold choice for all thoughts in this group; otherwise follow the transcript view. */
+      thoughtsOpen?: boolean;
+    }
   | { kind: 'todos'; key: string; items: Todo[] }
   | {
       kind: 'perm';
