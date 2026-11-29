@@ -12,10 +12,10 @@ function scenario() {
     isDestroyed: () => false,
     isLoadingMainFrame: () => false,
     getURL: () => url,
-    executeJavaScriptInIsolatedWorld: vi.fn(async () => ({ controls: [] })),
-    close: vi.fn(),
+    executeJavaScriptInIsolatedWorld: vi.fn<() => Promise<{ controls: unknown[] }>>(async () => ({ controls: [] })),
+    close: vi.fn<() => void>(),
   });
-  const tasks = new BrowserTasks(vi.fn(), () => true);
+  const tasks = new BrowserTasks(vi.fn<() => void>(), () => true);
   tasks.select(sid);
   return { guest, tasks };
 }
