@@ -164,6 +164,8 @@ export const thread = defineMessages({
   'group.usedTools': { en: 'used {n} tools', zh: '使用了 {n} 个工具' },
   'group.usedToolsFallback': { en: 'Used tools', zh: '使用了工具' },
   'group.separator': { en: ', ', zh: '，' },
+  'group.showMore': { en: 'Show more ({n})', zh: '显示更多（{n} 条）' },
+  'group.showLess': { en: 'Show less', zh: '收起' },
 
   'perm.allowed': { en: 'Allowed', zh: '已允许' },
   'perm.alwaysAllowed': { en: 'Always allowed', zh: '已始终允许' },
