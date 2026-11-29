@@ -14,7 +14,7 @@ const TIMEOUT = 15_000;
 const WORLD = 1001;
 
 // Fixed driver. Model parameters are serialized as data, never as JavaScript or selectors.
-function pageStep(input: { action: 'snapshot' | 'click' | 'fill'; epoch: string; ref?: string; text?: string }) {
+export function pageStep(input: { action: 'snapshot' | 'click' | 'fill'; epoch: string; ref?: string; text?: string }) {
   const state = window as Window & { piTestRefs?: { epoch: string; nodes: Map<string, HTMLElement> } };
   const safeLabel = (el: HTMLElement) =>
     (

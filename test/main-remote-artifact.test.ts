@@ -18,18 +18,30 @@ import { ARTIFACT_ENTRY, ARTIFACT_SITE_DIR } from '../src/shared/artifacts';
 
 const desktop = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(),
+  partitions: new Map<string, ReturnType<typeof guestSession>>(),
 }));
+
+function guestSession() {
+  return Object.assign(new EventEmitter(), {
+    setPermissionCheckHandler: vi.fn<(check: () => boolean) => void>(),
+    setPermissionRequestHandler:
+      vi.fn<(check: (sender: unknown, permission: string, decide: (allowed: boolean) => void) => void) => void>(),
+    protocol: {
+      handle: vi.fn<(scheme: string, handler: (request: Request) => Promise<Response>) => void>(),
+      unhandle: vi.fn<(scheme: string) => void>(),
+    },
+  });
+}
 
 vi.mock('electron', () => {
   class Window {
     static windows: Window[] = [];
-    webContents = {
-      on: vi.fn<() => void>(),
-      send: vi.fn<() => void>(),
+    webContents = Object.assign(new EventEmitter(), {
+      send: vi.fn<(event: string, payload: unknown) => void>(),
       reload: vi.fn<() => void>(),
       setWindowOpenHandler: vi.fn<() => void>(),
       session: { setPermissionRequestHandler: vi.fn<() => void>() },
-    };
+    });
     on = vi.fn<() => void>();
     once = vi.fn<() => void>();
     loadFile = vi.fn<(file: string) => Promise<void>>(async (_file) => {});
@@ -60,6 +72,12 @@ vi.mock('electron', () => {
       whenReady: () => Promise.resolve(),
     },
     BrowserWindow: Window,
+    session: {
+      fromPartition: (partition: string) => {
+        if (!desktop.partitions.has(partition)) desktop.partitions.set(partition, guestSession());
+        return desktop.partitions.get(partition)!;
+      },
+    },
     ipcMain: {
       on: vi.fn<() => void>(),
       handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => {
@@ -198,6 +216,78 @@ describe('main remote artifact previews', () => {
     expect(fs.readFileSync(entry, 'utf8')).toBe('<h1>second</h1>');
     expect(fs.existsSync(path.join(site, 'css', 'page.css'))).toBe(false);
     expect(fs.readFileSync(path.join(cache, '.version'), 'utf8')).toBe(String(next.version));
+  });
+
+  it('keeps embedded prototypes and ordinary webpages on separate guest policies', async () => {
+    const window = BrowserWindow.getAllWindows().find((candidate) =>
+      candidate.webContents.listenerCount('did-attach-webview'),
+    );
+    expect(window).toBeDefined();
+    const owner = window!.webContents;
+    const prepare = (partition: string, src: string) => {
+      const event = { preventDefault: vi.fn<() => void>() };
+      const preferences = { preload: 'untrusted', nodeIntegration: true };
+      owner.emit('will-attach-webview', event, preferences, { partition, src });
+      return { event, preferences };
+    };
+    const attach = (partition: string) => {
+      const isolated = desktop.partitions.get(partition)!;
+      const guest = Object.assign(new EventEmitter(), {
+        session: isolated,
+        setWindowOpenHandler:
+          vi.fn<(handler: (details: { url: string; disposition?: string; postBody?: object }) => unknown) => void>(),
+      });
+      owner.emit('did-attach-webview', {}, guest);
+      return guest;
+    };
+    const navigation = (guest: EventEmitter, type: string, url: string, isMainFrame = true) => {
+      const preventDefault = vi.fn<() => void>();
+      guest.emit(type, { url, isMainFrame, preventDefault });
+      return preventDefault;
+    };
+    const source = path.join(root, 'embedded.html');
+    fs.writeFileSync(source, '<h1>Embedded prototype</h1>');
+    const artifact = service.save({ source });
+    const artifactPartition = 'pi-workspace-artifact-fixture';
+    const address = `pidesk-artifact://${artifact.id}/index.html`;
+    expect(prepare(artifactPartition, 'https://example.test/').event.preventDefault).toHaveBeenCalledOnce();
+    expect(prepare(artifactPartition, address).preferences).toMatchObject({ sandbox: true, nodeIntegration: false });
+    expect(prepare(artifactPartition, address).event.preventDefault).toHaveBeenCalledOnce();
+    const preview = attach(artifactPartition);
+    const [[scheme, serve]] = preview.session.protocol.handle.mock.calls;
+    expect(scheme).toBe('pidesk-artifact');
+    expect(await (await serve(new Request(address))).text()).toContain('Embedded prototype');
+    expect(preview.session.setPermissionCheckHandler.mock.calls[0][0]()).toBe(false);
+    const permission = vi.fn<(allowed: boolean) => void>();
+    preview.session.setPermissionRequestHandler.mock.calls[0][0](preview, 'notifications', permission);
+    expect(permission).toHaveBeenCalledWith(false);
+    expect(navigation(preview, 'will-frame-navigate', address)).not.toHaveBeenCalled();
+    expect(navigation(preview, 'will-redirect', 'https://example.test/')).toHaveBeenCalledOnce();
+    expect(preview.setWindowOpenHandler.mock.calls[0][0]({ url: 'https://example.test/' })).toEqual({ action: 'deny' });
+    preview.emit('destroyed');
+    expect(preview.session.protocol.unhandle).toHaveBeenCalledWith(scheme);
+
+    const webPartition = 'pi-workspace-web-fixture';
+    expect(prepare(webPartition, 'file:///tmp/item').event.preventDefault).toHaveBeenCalledOnce();
+    expect(prepare(webPartition, 'http://localhost:4188/').preferences).toMatchObject({
+      sandbox: true,
+      nodeIntegration: false,
+      webSecurity: true,
+    });
+    const webpage = attach(webPartition);
+    expect(navigation(webpage, 'will-frame-navigate', 'https://example.test/')).not.toHaveBeenCalled();
+    expect(navigation(webpage, 'will-frame-navigate', 'file:///tmp/item')).toHaveBeenCalledOnce();
+    expect(navigation(webpage, 'will-redirect', 'file:///tmp/item')).toHaveBeenCalledOnce();
+    const popup = webpage.setWindowOpenHandler.mock.calls[0][0];
+    vi.mocked(owner.send).mockClear();
+    expect(popup({ url: 'https://example.test/', postBody: {} })).toEqual({ action: 'deny' });
+    expect(owner.send).not.toHaveBeenCalled();
+    expect(popup({ url: 'https://example.test/', disposition: 'foreground-tab' })).toEqual({ action: 'deny' });
+    expect(owner.send).toHaveBeenCalledWith('preview:open', {
+      partition: webPartition,
+      url: 'https://example.test/',
+      disposition: 'foreground-tab',
+    });
   });
 
   it('reports a missing remote artifact without creating a preview window or cache', async () => {
