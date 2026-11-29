@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { HostEvent } from '@shared/protocol';
 import { SessionHub } from '../src/agent/hub';
 import { sessionHandlers } from '../src/agent/handlers';
@@ -161,6 +161,34 @@ describe('SessionHub model admin', () => {
       expect(tiers).toHaveLength(requests + 1); // No retry on the session model and no generic fallback.
       completionText = 'Show me the validation results';
       expect(await hub.suggest(session.id, { model: 'fixed', modelId })).toEqual({ text: completionText });
+
+      const complete = vi.spyOn(hub.models, 'completeSimple');
+      try {
+        const options = { model: 'fixed', modelId, context: 3 } as const;
+        complete.mockRejectedValueOnce(new Error('Prediction provider unavailable'));
+        expect(await hub.suggest(session.id, options)).toEqual({ text: completionText });
+        expect(complete.mock.calls.map(([model]) => model.id)).toEqual(['suggestion-model', 'chat-model']);
+
+        complete.mockClear().mockRejectedValueOnce(new Error('Offline')).mockRejectedValueOnce(new Error('Offline'));
+        expect(await hub.suggest(session.id, options)).toBeNull();
+        expect(complete).toHaveBeenCalledTimes(2);
+
+        complete.mockClear().mockImplementationOnce(
+          (_model, _context, options) =>
+            new Promise((_, reject) => {
+              options?.signal?.addEventListener('abort', () => reject(new Error('Prediction superseded')), {
+                once: true,
+              });
+            }),
+        );
+        const superseded = hub.suggest(session.id, options);
+        const current = hub.suggest(session.id, options);
+        expect(await superseded).toBeNull();
+        expect(await current).toEqual({ text: completionText });
+        expect(complete).toHaveBeenCalledTimes(2); // The superseded request must not fall back.
+      } finally {
+        complete.mockRestore();
+      }
     } finally {
       completionText = 'Done';
     }
