@@ -452,7 +452,6 @@ export function toolEnd(
   if (t.kind === 'bash') t.output = text;
   else if (t.kind === 'edit' || t.kind === 'write') {
     if (!t.parentToolCallId && !ev.isError && t.path) recordOutput(s, relPath(s.meta.cwd, t.path), t.kind);
-    if (!replay) fx.scheduleChanges = true;
   } else if (t.kind === 'agent' && ev.result?.details?.background) {
     // The call only started the task; its real end arrives as a `task` event.
     t.bg = true;
@@ -748,12 +747,19 @@ export function applyPiEvent(s: SessionView, ev: PiEvent, view: ViewMode): Effec
         if (found) found.tool.calls = nestedCalls(ev.partialResult?.details?.calls);
       }
       return {};
-    case 'tool_execution_end':
-      if (!ev.parentToolCallId || ev.toolName === SEND_MESSAGE_TOOL) return toolEnd(s, ev as any, view);
-      const fx = hasScriptToolRow(ev.toolName) ? toolEnd(s, ev as any, view) : {};
-      if (!ev.fileOutput || ev.isError) return fx;
-      recordNestedOutput(s, ev.fileOutput);
-      return { ...fx, scheduleChanges: true };
+    case 'tool_execution_end': {
+      const nested = !!ev.parentToolCallId && ev.toolName !== SEND_MESSAGE_TOOL;
+      const fx = !nested || hasScriptToolRow(ev.toolName) ? toolEnd(s, ev as any, view) : {};
+      const name = bareName(ev.toolName);
+      // Shell commands can change files even if they exit unsuccessfully.
+      if (name === 'bash' || name === 'powershell' || (!ev.isError && (name === 'edit' || name === 'write')))
+        fx.scheduleChanges = true;
+      if (nested && ev.fileOutput && !ev.isError) {
+        recordNestedOutput(s, ev.fileOutput);
+        fx.scheduleChanges = true;
+      }
+      return fx;
+    }
     case 'auto_retry_start':
       push(
         s,
