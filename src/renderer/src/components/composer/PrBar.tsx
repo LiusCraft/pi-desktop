@@ -118,7 +118,7 @@ export function PrBar({
   const ask = (command: BuiltinCommand, text: string) => {
     onNavigate?.();
     drafts.setText(sessionDraftKey(id), encodeCommandMessage(command, text));
-    void send(false);
+    void send(false, 'action');
   };
   // Files already dirty before this session are not in `changes`; count those instead.
   const dirtySet = new Set(st?.dirty ?? []);

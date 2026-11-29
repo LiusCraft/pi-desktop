@@ -21,6 +21,7 @@ let baseUrl: string;
 let hub: SessionHub;
 const events: HostEvent[] = [];
 const tiers: (string | undefined)[] = [];
+let completionText = 'Done';
 
 async function waitFor<T extends HostEvent['type']>(
   type: T,
@@ -64,7 +65,7 @@ beforeAll(async () => {
         tiers.push(request.service_tier);
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.end(
-          `data: ${JSON.stringify({ id: 'completion', model: request.model, choices: [{ index: 0, delta: { content: 'Done' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+          `data: ${JSON.stringify({ id: 'completion', model: request.model, choices: [{ index: 0, delta: { content: completionText }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
         );
       });
       return;
@@ -134,6 +135,35 @@ describe('SessionHub model admin', () => {
     expect(models.models.map((model) => `${model.provider}/${model.id}`)).toContain('local-gw/test-model');
     const configured = (await hub.admin.catalog()).providers.find((provider) => provider.id === 'local-gw')!;
     expect(configured).toMatchObject({ configured: true, authType: 'api_key', credential: true, custom: true });
+  });
+
+  it('keeps the Composer empty when the prediction model abstains', async () => {
+    await hub.admin.saveEndpoint({
+      id: 'prediction-gateway',
+      baseUrl,
+      api: 'openai-completions',
+      apiKey: 'test-key',
+      models: [{ id: 'chat-model' }, { id: 'suggestion-model' }],
+    });
+    const own = 'prediction-gateway/chat-model';
+    const modelId = 'prediction-gateway/suggestion-model';
+    const session = await hub.create({ kind: 'work', projectPath: null, model: own, autoName: false });
+    hub.update(session.id, { autoUpdateMetadata: false });
+    events.length = 0;
+    await hub.prompt(session.id, { text: 'Check the status', attachments: [] }, 'steer');
+    await expect
+      .poll(() => events.some((e) => e.type === 'pi' && e.sessionId === session.id && e.event.type === 'agent_settled'))
+      .toBe(true);
+    const requests = tiers.length;
+    completionText = 'NONE';
+    try {
+      expect(await hub.suggest(session.id, { model: 'fixed', modelId })).toBeNull();
+      expect(tiers).toHaveLength(requests + 1); // No retry on the session model and no generic fallback.
+      completionText = 'Show me the validation results';
+      expect(await hub.suggest(session.id, { model: 'fixed', modelId })).toEqual({ text: completionText });
+    } finally {
+      completionText = 'Done';
+    }
   });
 
   it('persists custom Fast capability and sends the tier only for an opted-in session', async () => {
