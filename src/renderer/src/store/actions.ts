@@ -25,6 +25,8 @@ import { call, canTerminal, errText, modKey } from '@/lib/api';
 import { resolveCodeProject } from '@/lib/code-project';
 import { bashCommand } from '@/lib/bash';
 import { t } from '@/lib/i18n';
+import type { BrowserTaskView } from '@shared/browser-task';
+import { workspaceHttpUrl, workspaceWebPartition } from '@shared/workspace-web';
 import { cuePet } from '@/lib/pet-cue';
 import { showRequestToast } from '@/components/thread/RequestToast';
 import { playSound } from '@/lib/sounds';
@@ -1630,7 +1632,94 @@ export function openWorkspaceResource(
   });
 }
 
+/** Link clicks don't go through the workspace's new-tab form or consume an open draft there. */
+export async function openConversationLink(href: string, sid?: string, inSystemBrowser = false) {
+  const url = workspaceHttpUrl(href);
+  if (!url) return;
+  const app = getApp();
+  if (
+    !sid ||
+    app.current !== sid ||
+    !app.sessions[sid] ||
+    inSystemBrowser ||
+    app.settings.sessionLinkBrowser === 'system'
+  ) {
+    await call('app:openExternal', url);
+    return;
+  }
+  updateSession(sid, (s) => {
+    const existing = s.workspaceResources.find((resource) => resource.kind === 'web' && resource.url === url);
+    if (existing) {
+      activateWorkspaceTab(s, existing.id);
+      return;
+    }
+    const resource: WorkspaceResource = { id: `resource:${crypto.randomUUID()}`, kind: 'web', url };
+    s.workspaceResources.push(resource);
+    activateWorkspaceTab(s, resource.id);
+  });
+}
+
+/** A guest may request a new tab only while its own page is in the foreground. */
+export function openWorkspaceWebLink(id: string, partition: string, href: string, background: boolean) {
+  const url = workspaceHttpUrl(href);
+  if (!url || getApp().current !== id) return;
+  updateSession(id, (s) => {
+    if (s.workspaceHidden) return;
+    const tabs = openWorkspaceTabs(s, canTerminal);
+    const active = selectedWorkspaceTab(s, tabs);
+    const source = s.workspaceResources.find((resource) => resource.id === active && resource.kind === 'web');
+    if (!source || workspaceWebPartition(source.id) !== partition) return;
+    const resource: WorkspaceResource = { id: `resource:${crypto.randomUUID()}`, kind: 'web', url };
+    s.workspaceResources.push(resource);
+    tabs.splice(tabs.indexOf(source.id) + 1, 0, resource.id);
+    s.workspaceTabOrder = [...tabs, ...s.workspaceTabOrder.filter((tab) => !tabs.includes(tab))];
+    if (!background) activateWorkspaceTab(s, resource.id);
+  });
+}
+
+export function openWorkspaceArtifact(sid: string, artifactId: string, title: string) {
+  updateSession(sid, (s) => {
+    const existing = s.workspaceResources.find(
+      (resource) => resource.kind === 'artifact' && resource.artifactId === artifactId,
+    );
+    const resource: WorkspaceResource = existing ?? {
+      id: `resource:${crypto.randomUUID()}`,
+      kind: 'artifact',
+      artifactId,
+      title,
+    };
+    if (!existing) s.workspaceResources.push(resource);
+    activateWorkspaceTab(s, resource.id);
+  });
+}
+
+export function syncBrowserTaskTab(sid: string, task: BrowserTaskView | null) {
+  updateSession(sid, (s) => {
+    const previous = s.workspaceResources.find((resource) => resource.kind === 'browser-task');
+    if (previous && (!task || task.id !== previous.task.id)) {
+      closeWorkspaceTab(s, previous.id, canTerminal, () => {
+        s.workspaceResources = s.workspaceResources.filter((resource) => resource.id !== previous.id);
+      });
+    }
+    if (!task) return;
+    const current = s.workspaceResources.find((resource) => resource.kind === 'browser-task');
+    if (current) {
+      if (task.phase === 'paused' && current.task.phase !== 'paused') activateWorkspaceTab(s, current.id);
+      current.task = task;
+    } else {
+      const id = `resource:${task.id}` as const;
+      s.workspaceResources.push({ id, kind: 'browser-task', task });
+      activateWorkspaceTab(s, id);
+    }
+  });
+}
+
 export function closeWorkspaceResource(id: string, tab: WorkspaceResourceId) {
+  const resource = getApp().sessions[id]?.workspaceResources.find((item) => item.id === tab);
+  if (resource?.kind === 'browser-task') {
+    void call('browser-task:decide', id, resource.task.id, 'cancel').catch(fail);
+    return;
+  }
   updateSession(id, (s) =>
     closeWorkspaceTab(s, tab, canTerminal, () => {
       s.workspaceResources = s.workspaceResources.filter((resource) => resource.id !== tab);

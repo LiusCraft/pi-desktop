@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { MenuItemConstructorOptions } from 'electron';
+import type { MenuItemConstructorOptions, WebContents } from 'electron';
 import {
   app,
   BrowserWindow,
@@ -19,6 +19,7 @@ import {
   Notification,
   protocol,
   screen,
+  session,
   shell,
 } from 'electron';
 import {
@@ -51,7 +52,10 @@ import { normalizeShortcuts } from '@shared/shortcuts';
 import {
   ARTIFACT_ENTRY,
   ARTIFACT_ID_PATTERN,
+  ARTIFACT_PREVIEW_PARTITION,
+  ARTIFACT_PREVIEW_SCHEME,
   ARTIFACT_SITE_DIR,
+  artifactPreviewId,
   ARTIFACT_THUMBNAIL,
   artifactThumbnailName,
 } from '@shared/artifacts';
@@ -100,6 +104,9 @@ import { resolveLocale } from '@shared/i18n';
 import { setActiveLocale, tr } from '@shared/i18n/runtime';
 import { Store } from '../agent/store';
 import { AgentClient } from './agent-client';
+import { BrowserTasks } from './browser-task';
+import { BROWSER_TASK_PARTITION, browserTaskUrl } from '@shared/browser-task';
+import { serveArtifactPreview } from './artifact-preview';
 import { migrateLegacyKeys } from './agent-auth';
 import { clipboardAttachments, type ClipboardItemLike } from './clipboard';
 import { openIn, openTargets } from './open-in';
@@ -127,6 +134,10 @@ const isMac = process.platform === 'darwin';
 // scheme has to be privileged before the app is ready.
 protocol.registerSchemesAsPrivileged([
   { scheme: PLUGIN_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  {
+    scheme: ARTIFACT_PREVIEW_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
 ]);
 /** Serves plugin pages and relays their calls; main never runs plugin code itself. */
 const pluginServer = new PluginServer({
@@ -135,6 +146,10 @@ const pluginServer = new PluginServer({
 const isWin = process.platform === 'win32';
 let win: BrowserWindow | null = null;
 let settingsWin: BrowserWindow | null = null;
+const browserTasks = new BrowserTasks(
+  () => broadcast('host:event', { type: 'changed', resource: 'browserTasks' }),
+  () => !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && !activeRemote,
+);
 let store: Store;
 let agent: AgentClient;
 /** The worktree the user just picked, until they say whether it is a session or a project of its own. */
@@ -376,6 +391,40 @@ function trackWindowState(w: BrowserWindow) {
   });
 }
 
+function addBrowserEditMenu(owner: BrowserWindow, guest: WebContents) {
+  // The shell's edit menu doesn't receive events from embedded pages.
+  guest.on('context-menu', (_event, { editFlags, isEditable }) => {
+    if (owner.isDestroyed()) return;
+    const run = (action: 'cut' | 'copy' | 'paste' | 'selectAll') => () => {
+      if (!guest.isDestroyed()) guest[action]();
+    };
+    const copy = { label: tr('main.copy'), enabled: editFlags.canCopy, click: run('copy') };
+    const template: MenuItemConstructorOptions[] = isEditable
+      ? [
+          { label: tr('main.cut'), enabled: editFlags.canCut, click: run('cut') },
+          copy,
+          { label: tr('main.paste'), enabled: editFlags.canPaste, click: run('paste') },
+          { type: 'separator' },
+          { label: tr('main.selectAll'), enabled: editFlags.canSelectAll, click: run('selectAll') },
+        ]
+      : editFlags.canCopy
+        ? [copy]
+        : [];
+    if (template.length) Menu.buildFromTemplate(template).popup({ window: owner });
+  });
+}
+
+function connectWorkspaceGuestInput(owner: BrowserWindow, guest: WebContents, partition: string) {
+  addBrowserEditMenu(owner, guest);
+  // On Windows a mouse click can reach the guest while keyboard focus stays in the embedder.
+  if (isWin)
+    guest.on('before-mouse-event', (_event, mouse) => {
+      if (mouse.type === 'mouseDown' && mouse.button === 'left' && owner.isFocused()) {
+        owner.webContents.send('workspace-web:focus', partition);
+      }
+    });
+}
+
 function createWindow() {
   const dark = isDark();
   const saved = savedWindowState();
@@ -406,21 +455,140 @@ function createWindow() {
     return true;
   });
   const pendingPreviewPartitions: string[] = [];
-  win.webContents.on('will-attach-webview', (_event, _webPreferences, params) => {
-    pendingPreviewPartitions.push(params?.partition ?? '');
+  const taskPartitions = new WeakMap<Electron.Session, { id: string; partition: string; origin: string }>();
+  const artifactGuests = new WeakMap<Electron.Session, { id: string; partition: string }>();
+  const workspaceWebSessions = new WeakMap<Electron.Session, string>();
+  win.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    const partition = params.partition ?? '';
+    if (partition.startsWith(BROWSER_TASK_PARTITION)) {
+      const task = browserTasks.opening(partition, params.src);
+      if (!task || activeRemote) {
+        event.preventDefault();
+        return;
+      }
+      const isolated = session.fromPartition(partition);
+      if (taskPartitions.has(isolated)) {
+        event.preventDefault();
+        return;
+      }
+      taskPartitions.set(isolated, { id: task.id, partition, origin: task.origin });
+      Object.assign(webPreferences, {
+        nodeIntegration: false,
+        nodeIntegrationInSubFrames: false,
+        nodeIntegrationInWorker: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        webviewTag: false,
+        safeDialogs: true,
+      });
+      isolated.setPermissionCheckHandler(() => false);
+      isolated.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
+      isolated.webRequest.onBeforeRequest((details, callback) =>
+        callback({ cancel: browserTaskUrl(details.url)?.origin !== task.origin }),
+      );
+      isolated.on('will-download', (request) => request.preventDefault());
+      return;
+    }
+    if (partition.startsWith(ARTIFACT_PREVIEW_PARTITION)) {
+      const id = artifactPreviewId(params.src);
+      if (!id) {
+        event.preventDefault();
+        return;
+      }
+      const isolated = session.fromPartition(partition);
+      if (artifactGuests.has(isolated)) {
+        event.preventDefault();
+        return;
+      }
+      const root = artifactFolder(id)
+        .then(({ root }) => path.join(root, ARTIFACT_SITE_DIR))
+        .catch(() => '');
+      artifactGuests.set(isolated, { id, partition });
+      isolated.setPermissionCheckHandler(() => false);
+      isolated.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
+      isolated.protocol.handle(ARTIFACT_PREVIEW_SCHEME, (request) => serveArtifactPreview(request, id, root));
+      Object.assign(webPreferences, {
+        nodeIntegration: false,
+        nodeIntegrationInSubFrames: false,
+        nodeIntegrationInWorker: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        webviewTag: false,
+        safeDialogs: true,
+      });
+      return;
+    }
+    if (partition.startsWith(WORKSPACE_WEB_PARTITION)) {
+      if (!workspaceHttpUrl(params.src)) {
+        event.preventDefault();
+        return;
+      }
+      delete webPreferences.preload;
+      Object.assign(webPreferences, {
+        nodeIntegration: false,
+        nodeIntegrationInSubFrames: false,
+        nodeIntegrationInWorker: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        webviewTag: false,
+      });
+      const guestSession = session.fromPartition(partition);
+      workspaceWebSessions.set(guestSession, partition);
+      guestSession.setPermissionCheckHandler(() => false);
+      guestSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
+    }
+    pendingPreviewPartitions.push(partition);
   });
   win.webContents.on('did-attach-webview', (_event, guest) => {
+    const isolated = guest.session;
+    const task = taskPartitions.get(isolated);
+    if (task) {
+      if (win) connectWorkspaceGuestInput(win, guest, task.partition);
+      const keepInOrigin = (event: { url: string; preventDefault(): void }) => {
+        if (browserTaskUrl(event.url)?.origin !== task.origin) event.preventDefault();
+      };
+      guest.on('will-frame-navigate', keepInOrigin);
+      guest.on('will-redirect', keepInOrigin);
+      guest.setWindowOpenHandler(() => ({ action: 'deny' }));
+      if (!browserTasks.attach(task.id, guest)) guest.close({ waitForBeforeUnload: false });
+      guest.once('destroyed', () => taskPartitions.delete(isolated));
+      return;
+    }
+    const artifact = artifactGuests.get(isolated);
+    if (artifact) {
+      if (win) connectWorkspaceGuestInput(win, guest, artifact.partition);
+      guest.setWindowOpenHandler(() => ({ action: 'deny' }));
+      const keepInArtifact = (event: { url: string; preventDefault(): void }) => {
+        if (artifactPreviewId(event.url) !== artifact.id) event.preventDefault();
+      };
+      guest.on('will-frame-navigate', keepInArtifact);
+      guest.on('will-redirect', keepInArtifact);
+      guest.once('destroyed', () => {
+        isolated.protocol.unhandle(ARTIFACT_PREVIEW_SCHEME);
+        artifactGuests.delete(isolated);
+      });
+      return;
+    }
     const partition = pendingPreviewPartitions.shift() ?? '';
-    if (partition.startsWith(WORKSPACE_WEB_PARTITION)) {
+    const workspacePartition = workspaceWebSessions.get(guest.session);
+    if (workspacePartition) {
+      if (win) connectWorkspaceGuestInput(win, guest, workspacePartition);
       guest.on('will-frame-navigate', (event) => {
         if (event.isMainFrame && !workspaceHttpUrl(event.url)) event.preventDefault();
       });
       guest.on('will-redirect', (event) => {
         if (event.isMainFrame && !workspaceHttpUrl(event.url)) event.preventDefault();
       });
-      guest.setWindowOpenHandler(({ url }) => {
-        const external = workspaceHttpUrl(url);
-        if (external) void shell.openExternal(external).catch(() => {});
+      // Route links to the existing workspace, never a new Electron window. Do not replay a form POST as a GET.
+      guest.setWindowOpenHandler(({ url, disposition, postBody }) => {
+        const target = !postBody && workspaceHttpUrl(url);
+        if (target) win?.webContents.send('preview:open', { partition: workspacePartition, url: target, disposition });
         return { action: 'deny' };
       });
     } else {
@@ -432,6 +600,8 @@ function createWindow() {
   });
   win.on('closed', () => {
     win = null;
+    browserTasks.clear();
+    browserTasks.select(null);
     // Secondary windows (settings, pet, popouts) are meaningless without the main window.
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.close();
   });
@@ -1082,6 +1252,10 @@ const handlers: MainHandlers = {
       .filter(({ w }) => !w.isDestroyed())
       .map(({ sessionId, chatId, w }) => ({ sessionId, chatId, pinned: w.isAlwaysOnTop() })),
   'diagram:get': (token) => diagrams.get(token) ?? null,
+  'browser-task:select': (sid) => browserTasks.select(sid),
+  'browser-task:state': (sid) => browserTasks.view(sid),
+  'browser-task:decide': (sid, id, decision) => browserTasks.decide(sid, id, decision),
+  'browser-task:visible': (sid, id, visible) => browserTasks.visible(sid, id, visible),
   'artifacts:preview': (id) => openArtifact(String(id)),
   'artifacts:thumbnail': (id) => artifactThumbnail(String(id)),
 
@@ -1214,7 +1388,10 @@ function registerIpc() {
   });
   for (const channel of MAIN_CHANNELS) {
     const fn = handlers[channel] as (...args: unknown[]) => unknown;
-    ipcMain.handle(channel, (_e, ...args) => {
+    ipcMain.handle(channel, (e, ...args) => {
+      if (channel.startsWith('browser-task:') && (activeRemote || e.sender !== win?.webContents)) {
+        throw new Error('Browser tasks require the local main window.');
+      }
       if (activeRemote) {
         // The remote owns the folder lists; what needs this machine's own shell or file manager has no meaning there.
         if (REMOTE_ROUTED.has(channel)) return activeRemote.client.call(channel, ...args);
@@ -1280,9 +1457,11 @@ void app.whenReady().then(async () => {
     () => ({ dataDir: dataDir(), agentDir: piAgentDir(), demo: DEMO_ALLOWED, locale: currentLocale() }),
     (event: HostEvent) => {
       // While a remote host is shown, this machine's own sessions stay out of the windows (but still reach the clients it serves).
+      if (event.type === 'host_exit') browserTasks.clear();
       if (!activeRemote) broadcast('host:event', event);
       remoteServer?.publish(event);
     },
+    { run: ({ sid, id, command }) => browserTasks.run(sid, id, command), abort: (id) => browserTasks.abort(id) },
   );
   void agent.start().catch((err) => console.error('[main] agent host failed to start:', err));
   if (DEMO || (DEMO_ALLOWED && !workFolders().length)) ensureDemoWork();

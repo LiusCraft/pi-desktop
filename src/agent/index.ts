@@ -1,6 +1,8 @@
 // Agent host: an Electron utilityProcess that runs every pi session in-process
 // through the SDK. The main process talks to it over the parent port with
 // id-correlated calls; session events flow back as a single event stream.
+import { randomUUID } from 'node:crypto';
+import type { BrowserTaskCommand } from '@shared/browser-task';
 import { setActiveLocale } from '@shared/i18n/runtime';
 import type { HostMethod, HostToMain, MainToHost } from '@shared/protocol';
 import { importAttachments } from './attachments';
@@ -33,6 +35,26 @@ function send(message: HostToMain) {
   }
 }
 
+const browserCalls = new Map<string, (reply: Extract<MainToHost, { kind: 'browser-result' }>) => void>();
+function runBrowser(sid: string, command: BrowserTaskCommand, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const id = randomUUID();
+  return new Promise<unknown>((resolve, reject) => {
+    const abort = () => {
+      browserCalls.delete(id);
+      send({ kind: 'browser-abort', id });
+      reject(new Error('Browser task cancelled.'));
+    };
+    browserCalls.set(id, (reply) => {
+      signal?.removeEventListener('abort', abort);
+      if (reply.ok) resolve(reply.value);
+      else reject(new Error(reply.error));
+    });
+    signal?.addEventListener('abort', abort, { once: true });
+    send({ kind: 'browser-command', id, sid, command });
+  });
+}
+
 let dataDir = '';
 let hub: SessionHub | null = null;
 let scheduler: Scheduler | null = null;
@@ -53,7 +75,13 @@ const handlers: Record<HostMethod, Handler> = {
     dataDir = options.dataDir;
     setActiveLocale(locale);
     if (hub) return;
-    hub = new SessionHub({ dataDir, agentDir, demoModel: demo, emit: (event) => send({ kind: 'event', event }) });
+    hub = new SessionHub({
+      dataDir,
+      agentDir,
+      demoModel: demo,
+      browser: runBrowser,
+      emit: (event) => send({ kind: 'event', event }),
+    });
     await hub.init();
     // The scheduler writes the task list; the pages showing it read it again (see HOST_RESOURCES).
     scheduler = new Scheduler(new Store(dataDir), hub, () =>
@@ -85,6 +113,12 @@ const handlers: Record<HostMethod, Handler> = {
 
 port.on('message', async ({ data }) => {
   const msg = data as MainToHost;
+  if (msg?.kind === 'browser-result') {
+    const settle = browserCalls.get(msg.id);
+    browserCalls.delete(msg.id);
+    settle?.(msg);
+    return;
+  }
   if (msg?.kind !== 'call') return;
   const handler = handlers[msg.method];
   try {

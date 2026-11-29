@@ -6,6 +6,7 @@ import { messageSegments, type ContextReference, type MessageSegment } from '@sh
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useCopy } from './Copy';
+import { ConversationText } from './ConversationLink';
 import { useT } from '@/lib/i18n';
 import { openDiffPanel, openFileRef, openSession } from '@/store/actions';
 
@@ -112,12 +113,20 @@ function ReferenceChip({ token, reference }: { token: string; reference: Context
 }
 
 /** A message's text with its badges; the transcript and the preview window share this render. */
-export function InlineMessage({ text, references }: { text: string; references: ContextReference[] }) {
+export function InlineMessage({
+  text,
+  references,
+  sid,
+}: {
+  text: string;
+  references: ContextReference[];
+  sid?: string;
+}) {
   return (
     <>
       {messageSegments(text, references).map((segment: MessageSegment, i) =>
         segment.kind === 'text' ? (
-          <span key={i}>{segment.text}</span>
+          <span key={i}>{sid ? <ConversationText text={segment.text} sid={sid} /> : segment.text}</span>
         ) : segment.kind === 'command' ? (
           <span key={i} className="chip-inline">
             {segment.token}

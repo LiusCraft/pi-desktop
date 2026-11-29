@@ -191,7 +191,9 @@ export type SideChatTab = `side:${string}`;
 export type WorkspaceResourceId = `resource:${string}`;
 export type WorkspaceResource =
   | { id: WorkspaceResourceId; kind: 'file'; detail: FileDetail }
-  | { id: WorkspaceResourceId; kind: 'web'; url: string };
+  | { id: WorkspaceResourceId; kind: 'web'; url: string }
+  | { id: WorkspaceResourceId; kind: 'artifact'; artifactId: string; title: string }
+  | { id: WorkspaceResourceId; kind: 'browser-task'; task: import('@shared/browser-task').BrowserTaskView };
 export type WorkspaceTab = keyof Panels | 'detail' | 'sessionInfo' | 'new' | SideChatTab | WorkspaceResourceId;
 
 export interface Panels {

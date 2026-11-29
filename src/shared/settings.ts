@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notify: true,
   sound: true,
   soundOff: [],
+  sessionLinkBrowser: 'built-in',
   renderMermaid: true,
   suggestions: true,
   suggestionModel: 'session',

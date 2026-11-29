@@ -343,6 +343,11 @@ function subagentStepLabel(name: string, args: any) {
 }
 
 export interface HubOptions {
+  browser?(
+    sid: string,
+    command: import('@shared/browser-task').BrowserTaskCommand,
+    signal?: AbortSignal,
+  ): Promise<unknown>;
   /** Pi Desktop's own data folder (`~/.pi-desktop` unless `PI_DESKTOP_HOME` is set). */
   dataDir: string;
   emit: (event: HostEvent) => void;
@@ -1079,6 +1084,7 @@ export class SessionHub {
       },
       registerShell: (shell) => void (live.shell = shell ?? undefined),
       ask: (request, signal) => this.ask(live, request, signal),
+      browser: this.opts.browser ? (command, signal) => this.opts.browser!(live.id, command, signal) : undefined,
       setMode: (mode) => this.applyMode(live.id, mode),
       runSubagent: (run) => this.runSubagent(live, run),
       present: (files) => {

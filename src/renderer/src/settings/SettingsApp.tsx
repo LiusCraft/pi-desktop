@@ -726,6 +726,16 @@ export function SettingsApp() {
                     </Row>
                   );
                 })}
+              <Row title={t('settings.sessionLinkBrowser')}>
+                <Segmented
+                  value={settings.sessionLinkBrowser ?? 'built-in'}
+                  options={[
+                    { id: 'built-in', label: t('settings.browserBuiltIn') },
+                    { id: 'system', label: t('settings.browserSystem') },
+                  ]}
+                  onChange={(sessionLinkBrowser) => void patch({ sessionLinkBrowser })}
+                />
+              </Row>
               <Row title={t('settings.defaultMode')} tip={t('settings.defaultMode.tip')}>
                 <Segmented
                   value={settings.defaultMode ?? 'code'}
