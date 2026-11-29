@@ -157,20 +157,53 @@ test('the workspace new tab opens a file and an HTTP page', async () => {
     await enter(url, 'New workspace tab');
     const web = page.getByRole('tabpanel', { name: host });
     await expect(web.locator('webview')).toBeVisible();
-    await expect
-      .poll(() =>
-        app.evaluate(
-          ({ webContents }, target) => webContents.getAllWebContents().some((contents) => contents.getURL() === target),
-          url,
-        ),
-      )
-      .toBe(true);
+    const guestId = () =>
+      app.evaluate(
+        ({ webContents }, target) =>
+          webContents.getAllWebContents().find((contents) => contents.getURL() === target)?.id,
+        url,
+      );
+    await expect.poll(guestId).toBeDefined();
+    const originalGuest = await guestId();
+    const dock = page.getByRole('tablist', { name: 'Panels' });
+    const fileTab = dock.getByRole('tab', { name: 'App.jsx' });
+    const webTab = dock.getByRole('tab', { name: host });
+    // Drop the inactive file after the active web tab. Its guest must stay attached.
+    const dropTarget = webTab.locator('..');
+    const bounds = (await dropTarget.boundingBox())!;
+    await fileTab.dragTo(dropTarget, { targetPosition: { x: Math.floor(bounds.width * 0.75), y: 10 } });
+    await expect(dock.getByRole('tab')).toHaveText([host, 'App.jsx']);
+    await expect(webTab).toHaveAttribute('aria-selected', 'true');
+    await expect(web.locator('webview')).toBeVisible();
+    expect(await guestId()).toBe(originalGuest);
     await expect(file).toBeHidden();
-    await page.getByRole('tab', { name: 'App.jsx' }).click();
+    await fileTab.click();
     await expect(file).toBeVisible();
   } finally {
     server.close();
   }
+});
+
+test('workspace tabs can be reordered with the keyboard and remember their order', async () => {
+  await startSession('添加深色模式');
+  await expect(page.getByRole('button', { name: 'Rewind to here', exact: true })).toBeEnabled({ timeout: 60_000 });
+  await addWorkspaceTab('Background tasks', 'titlebar');
+  await addWorkspaceTab('Changes');
+  const dock = page.getByRole('tablist', { name: 'Panels' });
+  const changes = dock.getByRole('tab', { name: 'Changes' });
+  await expect(dock.getByRole('tab')).toHaveText(['Background tasks', 'Changes']);
+  await changes.press('Shift+ArrowLeft');
+  await expect(dock.getByRole('tab')).toHaveText(['Changes', 'Background tasks']);
+  await expect(changes).toBeFocused();
+  await expect(changes).toHaveAttribute('aria-selected', 'true');
+  await expect(
+    dock.getByRole('button', { name: 'New workspace tab' }).and(dock.locator(':scope > :last-child')),
+  ).toBeVisible();
+
+  await page.reload();
+  await expect(dock.getByRole('tab')).toHaveText(['Changes', 'Background tasks']);
+  await changes.press('Delete');
+  await expect(dock.getByRole('tab', { name: 'Background tasks', selected: true })).toBeFocused();
 });
 
 test('restores the Files tab and refreshes the open preview and Changes after a session edit', async () => {

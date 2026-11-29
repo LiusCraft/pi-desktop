@@ -119,6 +119,19 @@
   @apply relative flex min-w-0 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-3 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[state=active]:border-primary data-[state=active]:bg-card data-[state=active]:text-foreground;
 }
 
+/* Mark the insertion edge without resizing the neighboring tabs. */
+.workspace-tab[data-insert]::after {
+  @apply pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-ring content-[''];
+}
+
+.workspace-tab[data-insert='before']::after {
+  inset-inline-start: 0;
+}
+
+.workspace-tab[data-insert='after']::after {
+  inset-inline-end: 0;
+}
+
 /* Radix keeps portal content mounted during its exit animation. Hide the closed frame
    immediately so an overlay never flashes at the document origin while Popper releases it. */
 [data-slot='tooltip-content'][data-state='closed'],

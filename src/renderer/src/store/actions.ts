@@ -50,10 +50,13 @@ import {
   closeWorkspaceTab,
   forgetPanels,
   isSideChatTab,
+  moveWorkspaceTab,
   openWorkspaceTabs,
   selectedWorkspaceTab,
   writePanels,
   writeWorkspaceTab,
+  writeWorkspaceTabOrder,
+  type WorkspaceTabEdge,
 } from './layout';
 import { primeSuggestion, resumeSuggestion } from './predict';
 import { notifyResource, subscribeResource } from './resources';
@@ -188,6 +191,7 @@ function flushEvents() {
           if (s.running) settle(s, true, view);
           s.hostEpoch++;
           s.sideTabs = [];
+          s.workspaceTabOrder = s.workspaceTabOrder.filter((tab) => !isSideChatTab(tab));
           if (isSideChatTab(s.activeTab)) s.activeTab = openWorkspaceTabs(s, canTerminal)[0] ?? null;
           if (!openWorkspaceTabs(s, canTerminal).length) s.workspaceExpanded = false;
           s.loaded = false;
@@ -1537,6 +1541,14 @@ export function selectWorkspaceTab(id: string, tab: WorkspaceTab) {
   writeWorkspaceTab(id, tab);
 }
 
+export function reorderWorkspaceTab(id: string, tab: WorkspaceTab, target: WorkspaceTab, edge: WorkspaceTabEdge) {
+  let moved = false;
+  updateSession(id, (s) => {
+    moved = moveWorkspaceTab(s, canTerminal, tab, target, edge);
+  });
+  if (moved) writeWorkspaceTabOrder(id, getApp().sessions[id].workspaceTabOrder);
+}
+
 export function toggleSessionInfo(id: string, open: boolean) {
   updateSession(id, (s) => {
     if (open) {
@@ -1597,9 +1609,12 @@ export function openWorkspaceResource(
         : resource.kind === 'file' && resource.detail.path === target.detail.path,
     );
     const resource: WorkspaceResource = existing ?? { ...target, id: `resource:${crypto.randomUUID()}` };
-    if (!existing) s.workspaceResources.push(resource);
+    if (!existing) {
+      s.workspaceResources.push(resource);
+      s.workspaceTabOrder = s.workspaceTabOrder.map((tab) => (tab === 'new' ? resource.id : tab));
+    }
     if (s.activeTab === 'new') s.activeTab = resource.id;
-    s.workspaceNewOpen = false;
+    closeWorkspaceTab(s, 'new', canTerminal, () => void (s.workspaceNewOpen = false));
   });
 }
 

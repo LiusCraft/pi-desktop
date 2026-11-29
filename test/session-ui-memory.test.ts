@@ -3,14 +3,18 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionMeta } from '../src/shared/protocol';
 import {
+  closeWorkspaceTab,
   DEFAULT_PANELS,
   forgetPanels,
+  moveWorkspaceTab,
   openWorkspaceTabs,
   readPanels,
   readWorkspaceTab,
+  readWorkspaceTabOrder,
   selectedWorkspaceTab,
   writePanels,
   writeWorkspaceTab,
+  writeWorkspaceTabOrder,
 } from '../src/renderer/src/store/layout';
 import { forgetScroll, rememberScroll, savedScroll } from '../src/renderer/src/store/scroll';
 import { emptySession } from '../src/renderer/src/store/transcript';
@@ -45,9 +49,11 @@ describe('panel memory', () => {
   it('forgets a deleted session', () => {
     writePanels('gone', { ...DEFAULT_PANELS, diff: true });
     writeWorkspaceTab('gone', 'diff');
+    writeWorkspaceTabOrder('gone', ['diff']);
     forgetPanels('gone');
     expect(readPanels('gone')).toEqual(DEFAULT_PANELS);
     expect(readWorkspaceTab('gone')).toBeNull();
+    expect(readWorkspaceTabOrder('gone')).toEqual([]);
   });
 
   it('falls back to the first available tab when the saved terminal is unavailable', () => {
@@ -69,6 +75,52 @@ describe('panel memory', () => {
     expect(tabs).toEqual(['diff', 'preview']);
     expect(selectedWorkspaceTab(session, tabs)).toBe('preview');
     expect(session.workspaceExpanded).toBe(false);
+  });
+});
+
+describe('workspace tab order', () => {
+  it('moves mixed tabs without changing selection and selects the visual neighbor on close', () => {
+    const s = emptySession({ ...meta, id: 'tab-order' });
+    s.panels = { ...DEFAULT_PANELS, tasks: true, diff: true };
+    s.sideTabs = ['side:chat'];
+    s.workspaceResources = [{ kind: 'web', id: 'resource:site', url: 'https://example.com' }];
+
+    expect(moveWorkspaceTab(s, true, 'resource:site', 'tasks', 'before')).toBe(true);
+    expect(moveWorkspaceTab(s, true, 'diff', 'side:chat', 'after')).toBe(true);
+    expect(moveWorkspaceTab(s, true, 'tasks', 'resource:site', 'after')).toBe(false);
+    expect(openWorkspaceTabs(s, true)).toEqual(['resource:site', 'tasks', 'side:chat', 'diff']);
+    expect(s.activeTab).toBe('tasks');
+
+    closeWorkspaceTab(s, 'tasks', true, () => void (s.panels.tasks = false));
+    expect(s.activeTab).toBe('side:chat');
+    closeWorkspaceTab(s, 'side:chat', true, () => void (s.sideTabs = []));
+    expect(s.workspaceTabOrder).not.toContain('side:chat');
+    expect(s.activeTab).toBe('diff');
+    s.panels.tasks = true;
+    expect(openWorkspaceTabs(s, true)).toEqual(['resource:site', 'tasks', 'diff']);
+  });
+
+  it('rejects moves involving closed tabs and keeps their slots on valid moves', () => {
+    const s = emptySession({ ...meta, id: 'closed-tab-slot' });
+    s.panels = { ...DEFAULT_PANELS, diff: true, tasks: true };
+    s.workspaceTabOrder = ['tasks', 'preview', 'diff'];
+    expect(moveWorkspaceTab(s, true, 'preview', 'tasks', 'before')).toBe(false);
+    expect(moveWorkspaceTab(s, true, 'tasks', 'preview', 'before')).toBe(false);
+    expect(moveWorkspaceTab(s, true, 'tasks', 'tasks', 'after')).toBe(false);
+    expect(moveWorkspaceTab(s, true, 'diff', 'tasks', 'before')).toBe(true);
+    s.panels.preview = true;
+    expect(openWorkspaceTabs(s, true)).toEqual(['diff', 'preview', 'tasks']);
+  });
+
+  it('restores only built-in tab order for the matching session', () => {
+    const id = 'ordered-panels';
+    writePanels(id, { ...DEFAULT_PANELS, diff: true, tasks: true, terminal: true });
+    writeWorkspaceTabOrder(id, ['terminal', 'side:chat', 'diff', 'detail', 'resource:site', 'tasks']);
+    const s = emptySession({ ...meta, id });
+    expect(readWorkspaceTabOrder('another-session')).toEqual([]);
+    expect(s.workspaceTabOrder).toEqual(['terminal', 'diff', 'tasks']);
+    expect(openWorkspaceTabs(s, true)).toEqual(['terminal', 'diff', 'tasks']);
+    expect(openWorkspaceTabs(s, false)).toEqual(['diff', 'tasks']);
   });
 });
 

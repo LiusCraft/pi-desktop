@@ -258,6 +258,7 @@ export interface SessionView {
   fileTabs: FileTab[];
   fileDetail: FileDetail | null;
   panels: Panels;
+  workspaceTabOrder: WorkspaceTab[];
   activeTab: WorkspaceTab | null;
   sessionInfoOpen: boolean;
   sideTabs: SideChatTab[];
