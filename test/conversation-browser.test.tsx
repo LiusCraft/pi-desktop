@@ -25,7 +25,7 @@ beforeEach(() => {
 });
 
 it('opens a Markdown link in the owning workspace and reuses the tab without closing an open plus tab', async () => {
-  render(<Markdown sid={meta.id} text={`[Demo](${url})`} />);
+  render(<Markdown sessionId={meta.id} text={`[Demo](${url})`} />);
   fireEvent.click(screen.getByRole('link', { name: 'Demo' }));
   expect(session().workspaceHidden).toBe(false);
   const [tab] = session().workspaceResources;
@@ -48,7 +48,7 @@ it('routes a plain URL from a user message without its surrounding punctuation',
 });
 
 it('honors the system setting and a one-off override', () => {
-  render(<Markdown sid={meta.id} text={`[Demo](${url})`} />);
+  render(<Markdown sessionId={meta.id} text={`[Demo](${url})`} />);
   const link = screen.getByRole('link', { name: 'Demo' });
   fireEvent.click(link, { metaKey: true });
   setApp((state) => void (state.settings.sessionLinkBrowser = 'system'));

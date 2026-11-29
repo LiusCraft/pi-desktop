@@ -26,9 +26,7 @@ export interface ThinkStep {
   text: string;
   done: boolean;
   t0: number;
-  secs?: number;
-  open: boolean;
-  userToggled?: boolean;
+  elapsedMs?: number;
 }
 
 export type Item =
@@ -46,6 +44,8 @@ export type Item =
       acknowledged?: boolean;
       failed?: boolean;
       exited?: boolean;
+      /** This message was typed in the Composer, rather than sent by an app action. */
+      predictAfter?: boolean;
       /** What was sent, so a failed delivery can be restored as a draft. */
       submission?: DraftSubmission;
       wire?: string;
@@ -82,7 +82,16 @@ export type Item =
       error?: string;
     }
   | { kind: 'note'; key: string; text: string; level?: 'error' }
-  | { kind: 'group'; key: string; thoughts: ThinkStep[]; tools: ToolState[]; open: boolean; userToggled?: boolean }
+  | {
+      kind: 'group';
+      key: string;
+      thoughts: ThinkStep[];
+      tools: ToolState[];
+      open: boolean;
+      userToggled?: boolean;
+      /** Explicit fold choice for all thoughts in this group; otherwise follow the transcript view. */
+      thoughtsOpen?: boolean;
+    }
   | { kind: 'todos'; key: string; items: Todo[] }
   | {
       kind: 'perm';
@@ -272,6 +281,8 @@ export interface SessionView {
   previewUrl: string | null;
   /** User items not yet confirmed by pi. */
   pendingUser: string[];
+  /** The latest delivered user input can be followed by a prediction if no background work intervenes. */
+  suggestionEligible: boolean;
   /** A renderer-only request to return the transcript to the newest message after sending. */
   scrollRequest: string | null;
   /** Bumped whenever a caller asks the open Diff panel to jump to a file or thread. */

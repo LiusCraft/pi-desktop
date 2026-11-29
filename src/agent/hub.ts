@@ -1304,7 +1304,10 @@ export class SessionHub {
       }
     }
 
-    if (event.type === 'agent_start') this.setStatus(live, 'running');
+    if (event.type === 'agent_start') {
+      this.abortSuggestion(live.id);
+      this.setStatus(live, 'running');
+    }
     if (event.type === 'agent_settled') {
       live.scriptParents.clear();
       live.pendingScriptTools.clear();
@@ -2274,22 +2277,23 @@ export class SessionHub {
     const session = live.runtime.session;
     const current = session.model ? `${session.model.provider}/${session.model.id}` : this.meta(id).model;
     const side = this.sideModel(current, options);
-    // The cheap model comes first; if it fails or says nothing, the session's own model gets a turn.
+    // Fall back to the session model only on request failure. A blank or unusable guess is not a failure.
     const own = current ? this.findModel(current) : null;
     const candidates = [side, own && own.provider !== 'demo' && own !== side ? own : null].filter(
       (m): m is NonNullable<typeof side> => !!m,
     );
     if (!candidates.length) return null;
     const generation = live.generation;
+    const context = options?.context ?? 'all';
     for (const model of candidates) {
       const excerpt = prediction.transcriptExcerpt(session.messages, {
-        context: options?.context,
+        context,
         contextWindow: model.contextWindow,
       });
       if (!excerpt) return null;
       const controller = new AbortController();
       this.suggesters.set(id, controller);
-      const timeout = options?.context === 'all' ? prediction.FULL_TIMEOUT_MS : prediction.TIMEOUT_MS;
+      const timeout = context === 'all' ? prediction.FULL_TIMEOUT_MS : prediction.TIMEOUT_MS;
       const timer = setTimeout(() => controller.abort(), timeout);
       try {
         const reply = await this.complete(
@@ -2308,8 +2312,9 @@ export class SessionHub {
         if (controller.signal.aborted && this.suggesters.get(id) !== controller) return null; // superseded
         if (reply.stopReason === 'error' || reply.stopReason === 'aborted') continue;
         const text = prediction.cleanSuggestion(prediction.contentText(reply.content), excerpt.lastAssistant);
-        if (text) return { text };
+        return text ? { text } : null;
       } catch {
+        if (controller.signal.aborted && this.suggesters.get(id) !== controller) return null;
         // fall through to the next candidate
       } finally {
         clearTimeout(timer);
@@ -2317,8 +2322,7 @@ export class SessionHub {
       }
       if (this.live.get(id) !== live || live.disposed) return null;
     }
-    // Every model failed: a generic nudge in the user's language still beats an empty composer.
-    return { text: prediction.fallbackSuggestion(session.messages) };
+    return null;
   }
 
   // ------------------------------------------------------------ side chat (/btw)

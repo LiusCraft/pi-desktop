@@ -37,18 +37,18 @@ describe('transcriptExcerpt', () => {
     const context = `修复日期\n\nAttached context:\n\nContext from "src/utils/date.js"`;
     assert.equal(transcriptExcerpt([message('user', context)])?.text, '<user>修复日期</user>');
     const long = `${'a'.repeat(900)}THE END`;
-    const excerpt = transcriptExcerpt([message('assistant', long)]);
+    const excerpt = transcriptExcerpt([message('assistant', long)], { context: 6 });
     assert.equal(excerpt?.text.length, '<assistant></assistant>'.length + 1 + 900);
     assert.ok(excerpt?.text.endsWith('THE END</assistant>'));
   });
 
-  it('keeps only the newest turns and needs at least one message', () => {
+  it('defaults to the whole conversation and needs at least one message', () => {
     const messages = Array.from({ length: 10 }, (_, i) =>
       i % 2 ? message('assistant', `reply ${i}`) : message('user', `ask ${i}`),
     );
     const excerpt = transcriptExcerpt(messages);
-    assert.equal(excerpt?.text.split('\n').length, 6);
-    assert.ok(excerpt?.text.startsWith('<user>ask 4</user>'));
+    assert.equal(excerpt?.text.split('\n').length, 10);
+    assert.ok(excerpt?.text.startsWith('<user>ask 0</user>'));
     assert.ok(excerpt?.text.endsWith('<assistant>reply 9</assistant>'));
     assert.equal(transcriptExcerpt([]), null);
     assert.equal(transcriptExcerpt([message('toolResult', 'output')]), null);

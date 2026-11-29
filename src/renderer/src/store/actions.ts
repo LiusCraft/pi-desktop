@@ -60,7 +60,7 @@ import {
   writeWorkspaceTabOrder,
   type WorkspaceTabEdge,
 } from './layout';
-import { primeSuggestion, resumeSuggestion } from './predict';
+import { clearSuggestion, primeSuggestion, resumeSuggestion } from './predict';
 import { notifyResource, subscribeResource } from './resources';
 import { notifyPluginEvent } from '@/plugin/events';
 import { chooseBase, workspaceDefaults } from './welcome-branches';
@@ -191,6 +191,8 @@ function flushEvents() {
       if (ev.type === 'host_exit') {
         for (const s of Object.values(st.sessions)) {
           if (s.running) settle(s, true, view);
+          s.suggestionEligible = false;
+          effects.push([s.meta.id, { suggestion: 'clear' }]);
           s.hostEpoch++;
           s.sideTabs = [];
           s.workspaceTabOrder = s.workspaceTabOrder.filter((tab) => !isSideChatTab(tab));
@@ -251,7 +253,10 @@ function flushEvents() {
         case 'ui_request': {
           const r = addUiRequest(s, ev.request, view);
           if (r.openPlan) showDetail(s, { type: 'plan', key: r.openPlan });
-          effects.push([s.meta.id, { waiting: ev.request }]);
+          effects.push([
+            s.meta.id,
+            { waiting: ev.request, suggestion: ev.request.kind === 'questions' ? 'clear' : undefined },
+          ]);
           break;
         }
         case 'ui_resolved':
@@ -306,7 +311,16 @@ function flushEvents() {
     }
   });
   for (const [id, item] of recoveries) if (item.submission) drafts.recover(sessionDraftKey(id), item.submission);
-  for (const [id, fx] of effects) runEffects(id, fx);
+  const suggestions = new Map<string, NonNullable<Effects['suggestion']>>();
+  for (const [id, fx] of effects) {
+    runEffects(id, fx);
+    if (fx.suggestion) suggestions.set(id, fx.suggestion);
+  }
+  // A newer turn may have started and even finished in the same batch.
+  for (const [id, suggestion] of suggestions) {
+    if (suggestion === 'predict') void primeSuggestion(id);
+    else clearSuggestion(id);
+  }
 }
 
 function runEffects(id: string, fx: Effects) {
@@ -333,9 +347,6 @@ function runEffects(id: string, fx: Effects) {
       sessionId: id,
     }).catch(() => {});
   }
-  // A finished turn is the moment the user is likely to type again. An interrupted
-  // run is not: there is no natural follow-up to guess.
-  if (fx.settled && !fx.settled.aborted) void primeSuggestion(id);
   const request = fx.waiting;
   if (request && away && pendingRequest(s, request.id)) {
     if (!isCur || document.hidden) {
@@ -1077,7 +1088,7 @@ async function createSession(firstPrompt: string, draftKey: string) {
 }
 
 /** Send the active draft: a prompt, a steer while running, or a queued follow-up. */
-export async function send(queueOnly = false) {
+export async function send(queueOnly = false, origin: 'user' | 'action' = 'user') {
   const draft = activeDraft();
   if (!draft || draft.sending || getApp().creating?.kind === 'task') return;
   if (draft.preparing) return void toast.warning(t('act.waitAttachments'));
@@ -1155,6 +1166,7 @@ export async function send(queueOnly = false) {
         text: payload.text,
         attachments: files,
         clientId,
+        predictAfter: origin === 'user',
         submission,
         wire,
         queued: wasRunning,
