@@ -6,7 +6,7 @@ import type { SessionMeta } from '@shared/protocol';
 import { GroupItem } from '@/components/thread/Items';
 import type { ViewMode } from '@/lib/constants';
 import { setApp, updateSession, useApp } from '@/store/app';
-import { applyPiEvent, emptySession, replay } from '@/store/transcript';
+import { applyPiEvent, applyViewMode, emptySession, replay } from '@/store/transcript';
 import type { SessionView } from '@/store/types';
 
 const meta = { id: 'tool-group', cwd: '/project', title: 'Test', kind: 'code' } as SessionMeta;
@@ -134,6 +134,38 @@ it('appends streamed thoughts to one disclosure and keeps its manual fold state'
   const scope = disclosureContent(trigger);
   expect(scope.getByText('2s').nextElementSibling?.textContent).toBe('Find the file');
   expect(scope.getByText('3s').nextElementSibling?.textContent).toBe('Review the result');
+});
+
+it.each([
+  { type: 'message_end', message: { role: 'assistant', stopReason: 'aborted' } },
+  { type: 'agent_settled', aborted: true },
+])('keeps partial thoughts and their duration when $type arrives before thinking_end', (event) => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+  const session = emptySession({ ...meta });
+  applyPiEvent(session, { type: 'agent_start' }, 'verbose');
+  applyThoughtEvent(session, 'thinking_start');
+  applyThoughtEvent(session, 'thinking_delta', 'Partial thought');
+  clock.mockReturnValue(4_000);
+  applyPiEvent(session, event, 'verbose');
+  renderGroups(session, 'verbose');
+
+  const trigger = screen.getByRole('button', { name: 'Thought for 3s', expanded: true });
+  expect(thoughtParagraphs(trigger)).toEqual(['Partial thought']);
+  expect(disclosureContent(trigger).getByText('3s')).toBeTruthy();
+});
+
+it('updates the default tool fold for a new view without overriding a manual choice', () => {
+  const session = emptySession(meta);
+  addRead(session, 1);
+  applyPiEvent(session, { type: 'message_end', message: { role: 'user', content: 'Read another file' } }, 'normal');
+  addRead(session, 2);
+  renderGroups(session, 'normal');
+  const first = screen.getAllByRole('button', { name: 'Read a file' })[0];
+  fireEvent.click(first);
+  act(() => updateSession(meta.id, (s) => applyViewMode(s, 'verbose')));
+  expect(rowNames()).toEqual(reads(1, 2));
+  act(() => updateSession(meta.id, (s) => applyViewMode(s, 'normal')));
+  expect(rowNames()).toEqual(reads(1, 1));
 });
 
 it('uses rendered height, not segment count, to preview a single long thought', () => {

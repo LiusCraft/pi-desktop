@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { invoke } from './renderer-dom';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { deferred, invoke } from './renderer-dom';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import type { SessionMeta } from '@shared/protocol';
 import { Transcript } from '@/components/thread/Transcript';
@@ -29,6 +29,34 @@ it('shows a fallback if a local image cannot be read', async () => {
   renderReply('![Missing](test-results/missing.png)');
   expect(await screen.findByText('Image unavailable: Missing')).toBeTruthy();
   expect(screen.queryByRole('img', { name: 'Missing' })).toBeNull();
+});
+
+it('uses the path as the fallback label when an image has no alt text', async () => {
+  invoke.mockResolvedValue(null);
+  renderReply('![](test-results/missing.png)');
+  expect(await screen.findByText('Image unavailable: test-results/missing.png')).toBeTruthy();
+});
+
+it.each(['success', 'failure'])('ignores a late image %s after the reply unmounts', async (result) => {
+  const read = deferred<{ src: string; mimeType: string }>();
+  invoke.mockReturnValue(read.promise);
+  const reply = renderReply('![Waiting](test-results/waiting.png)');
+  expect(invoke).toHaveBeenCalledWith('sessions:readImage', 'image-session', 'test-results/waiting.png');
+  expect(screen.queryByRole('img', { name: 'Waiting' })).toBeNull();
+  reply.unmount();
+
+  await act(async () => {
+    if (result === 'success') read.resolve({ mimeType: 'image/png', src: 'data:image/png;base64,cHJldmlldw==' });
+    else read.reject(new Error('Not found'));
+    await read.promise.catch(() => {});
+  });
+  expect(screen.queryByText('Image unavailable: Waiting')).toBeNull();
+});
+
+it('does not send an invalid UTF-8 path to the session file reader', () => {
+  renderReply('![Invalid](test-results/%FF.png)');
+  expect(screen.getByRole('img', { name: 'Invalid' })).toBeTruthy();
+  expect(invoke.mock.calls.some(([channel]) => channel === 'sessions:readImage')).toBe(false);
 });
 
 it('does not send web URLs or file URLs to the session file reader', () => {
