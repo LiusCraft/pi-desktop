@@ -1149,7 +1149,7 @@ export interface Settings {
   soundOff: SoundEvent[];
   /** Draw ```mermaid blocks in replies as diagrams; off shows them as plain code. */
   renderMermaid: boolean;
-  /** After a turn settles, predict the user's next message as ghost text in the composer. */
+  /** After an eligible user turn settles, show a predicted next message in the composer. */
   suggestions: boolean;
   /** auto: cheapest model of the session's provider; session: its own model; fixed: `suggestionModelId`. */
   suggestionModel: SuggestionModelMode;
@@ -1218,8 +1218,8 @@ export interface SuggestionOptions {
   model: SuggestionModelMode;
   /** provider/model id used when `model` is 'fixed'. */
   modelId?: string | null;
-  /** User/assistant messages to include, or 'all' for the whole conversation. */
-  context: number | 'all';
+  /** User/assistant messages to include; defaults to 'all' for the whole conversation. */
+  context?: number | 'all';
 }
 export interface AppInfo {
   platform: string;

@@ -46,6 +46,8 @@ export type Item =
       acknowledged?: boolean;
       failed?: boolean;
       exited?: boolean;
+      /** This message was typed in the Composer, rather than sent by an app action. */
+      predictAfter?: boolean;
       /** What was sent, so a failed delivery can be restored as a draft. */
       submission?: DraftSubmission;
       wire?: string;
@@ -270,6 +272,8 @@ export interface SessionView {
   previewUrl: string | null;
   /** User items not yet confirmed by pi. */
   pendingUser: string[];
+  /** The latest delivered user input can be followed by a prediction if no background work intervenes. */
+  suggestionEligible: boolean;
   /** A renderer-only request to return the transcript to the newest message after sending. */
   scrollRequest: string | null;
   /** Bumped whenever a caller asks the open Diff panel to jump to a file or thread. */

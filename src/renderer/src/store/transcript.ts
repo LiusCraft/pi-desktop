@@ -35,6 +35,7 @@ export interface Effects {
   pruneOutputs?: boolean;
   prCreated?: PrSummary;
   settled?: { aborted: boolean };
+  suggestion?: 'clear' | 'predict';
   waiting?: UiRequest;
   toast?: string;
   editorText?: string;
@@ -96,6 +97,7 @@ export function emptySession(meta: SessionMeta): SessionView {
     detail: null,
     previewUrl: null,
     pendingUser: [],
+    suggestionEligible: false,
     scrollRequest: null,
     diffRequest: 0,
     stopping: false,
@@ -609,6 +611,7 @@ function userFromMessage(s: SessionView, m: AgentMessage, view: ViewMode) {
   if (user.text.startsWith('[pi-desktop]')) return;
   const event = decodePrEvent(user.text);
   if (event) {
+    s.suggestionEligible = false;
     // Pi Desktop's own PR watcher started this turn: an event in the conversation, not a user bubble.
     push(s, { kind: 'prEvent', key: newKey(), event, at: m.timestamp || Date.now() }, view);
     return;
@@ -620,6 +623,7 @@ function userFromMessage(s: SessionView, m: AgentMessage, view: ViewMode) {
     ? pending.find((p) => p.clientId === user.clientId)
     : pending.find((p) => !p.attachments.length && p.text.trim() === typed);
   if (match) {
+    s.suggestionEligible = match.predictAfter === true;
     s.pendingUser = s.pendingUser.filter((k) => k !== match.key);
     Object.assign(match, user, {
       entryId: m.entryId,
@@ -629,6 +633,7 @@ function userFromMessage(s: SessionView, m: AgentMessage, view: ViewMode) {
       failed: false,
     });
   } else if (!user.clientId || !s.items.some((i) => i.kind === 'user' && i.clientId === user.clientId)) {
+    s.suggestionEligible = false;
     startChangeTurn(s);
     push(
       s,
@@ -660,7 +665,7 @@ export function applyPiEvent(s: SessionView, ev: PiEvent, view: ViewMode): Effec
         s.streamMs = 0;
       }
       s.statusText = t('status.thinking');
-      return {};
+      return { suggestion: 'clear' };
     case 'message_start':
       if (ev.message?.role === 'assistant')
         s.cur = {
@@ -722,11 +727,13 @@ export function applyPiEvent(s: SessionView, ev: PiEvent, view: ViewMode): Effec
         } else if (Number.isFinite(output) && output >= 0) {
           s.tokens += output;
         }
+        if (m.stopReason === 'error' || m.stopReason === 'aborted') s.suggestionEligible = false;
         if (m.stopReason === 'error' && m.errorMessage)
           push(s, { kind: 'note', key: newKey(), level: 'error', text: `Error: ${m.errorMessage}` }, view);
         if (m.stopReason === 'aborted') push(s, { kind: 'note', key: newKey(), text: t('status.interrupted') }, view);
         s.cur = null;
       } else if (m.role === 'custom') {
+        if (m.customType === TASK_NOTIFICATION_TYPE && m.details?.resumesAgent) s.suggestionEligible = false;
         appendCustomMessage(s, m, view);
       }
       return {};
@@ -752,6 +759,8 @@ export function applyPiEvent(s: SessionView, ev: PiEvent, view: ViewMode): Effec
       const nested = !!ev.parentToolCallId && ev.toolName !== SEND_MESSAGE_TOOL;
       const fx = !nested || hasScriptToolRow(ev.toolName) ? toolEnd(s, ev as any, view) : {};
       const name = bareName(ev.toolName);
+      if (!ev.isError && ev.result?.details?.background === true && (name === 'task' || name === 'bg_shell'))
+        s.suggestionEligible = false;
       // Shell commands can change files even if they exit unsuccessfully.
       if (name === 'bash' || name === 'powershell' || (!ev.isError && (name === 'edit' || name === 'write')))
         fx.scheduleChanges = true;
@@ -807,8 +816,12 @@ export function applyPiEvent(s: SessionView, ev: PiEvent, view: ViewMode): Effec
     case 'thinking_level_changed':
       s.thinking = ev.level;
       return {};
-    case 'agent_settled':
-      return settle(s, !!ev.aborted, view);
+    case 'agent_settled': {
+      // The host's idle status can precede this event. Only the SDK's real end may trigger prediction.
+      const suggestion = s.suggestionEligible && !ev.aborted ? 'predict' : 'clear';
+      s.suggestionEligible = false;
+      return { ...settle(s, !!ev.aborted, view), suggestion };
+    }
     default:
       return {};
   }
@@ -871,6 +884,8 @@ export const pendingRequest = (s: SessionView | undefined, requestId: string) =>
 
 export function addUiRequest(s: SessionView, req: UiRequest, view: ViewMode): { openPlan?: string } {
   if (pendingRequest(s, req.id)) return {};
+  // The structured card already gives the user a way to answer; don't suggest another answer in the Composer.
+  if (req.kind === 'questions') s.suggestionEligible = false;
   if (req.kind === 'permission') {
     s.waiting = push(
       s,
@@ -947,6 +962,7 @@ export function replay(s: SessionView, messages: AgentMessage[], view: ViewMode)
   s.waiting = null;
   s.detail = null;
   s.pendingUser = [];
+  s.suggestionEligible = false;
   s.compacting = false;
   appendMessages(s, messages, view);
   for (const i of s.items) if (i.kind === 'group') i.open = verbose(view);

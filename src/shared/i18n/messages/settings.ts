@@ -186,8 +186,8 @@ export const settings = defineMessages({
     zh: '猜你的下一句话，显示在空输入框里。',
   },
   'settings.prediction.tip': {
-    en: 'Shown as grey text after each turn. → or Tab accepts, Esc dismisses.',
-    zh: '每轮结束后以灰色文字显示。按 → 或 Tab 采用，Esc 忽略。',
+    en: 'Only after a message you send, if the reply starts no background tasks. → or Tab accepts, Esc dismisses.',
+    zh: '只在你发出的消息得到回复、且本轮未启动后台任务时显示。按 → 或 Tab 采用，Esc 忽略。',
   },
   'settings.prediction.enable': { en: 'Enable input prediction', zh: '启用输入预测' },
   'settings.prediction.model': { en: 'Prediction model', zh: '预测模型' },

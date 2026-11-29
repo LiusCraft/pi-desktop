@@ -25,11 +25,12 @@ function load(
     outputStyle: 'default',
     allowed: new Set<string>(),
   };
+  const sendMessage = vi.fn<ExtensionAPI['sendMessage']>();
   const pi = {
     on: (event: string, handler: (...args: any[]) => any) => handlers.set(event, handler),
     getAllTools: () => tools,
     registerTool: (tool: ToolDefinition) => registered.set(tool.name, tool),
-    sendMessage: () => {},
+    sendMessage,
   };
   createDesktopKit({
     state,
@@ -46,6 +47,7 @@ function load(
   return {
     state,
     requests,
+    sendMessage,
     execute: (name: string, params: Record<string, unknown>) =>
       registered.get(name)!.execute('call-1', params, undefined, undefined, ctx),
     call: (input: Record<string, unknown>, toolName = 'bash') =>
@@ -56,6 +58,61 @@ function load(
         .execute('call-2', { title: 'Date helper', plan: 'Fix the month.' }, undefined, undefined, ctx),
   };
 }
+
+describe('Background tasks', () => {
+  it.each([undefined, false, true])('resumes a background subagent only when requested (%s)', async (resume) => {
+    let finish!: (report: string) => void;
+    const kit = load({
+      runSubagent: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    });
+    await kit.execute('pidesk_task', {
+      description: 'Inspect docs',
+      prompt: 'Summarize the README.',
+      run_in_background: true,
+      ...(resume === undefined ? {} : { resume_on_completion: resume }),
+    });
+    expect(kit.sendMessage).not.toHaveBeenCalled();
+    finish('The report');
+    await Promise.resolve();
+    expect(kit.sendMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ display: true, content: expect.stringContaining('The report') }),
+      { triggerTurn: resume ?? true, deliverAs: 'followUp' },
+    );
+  });
+
+  it.each([false, true])('records shell exit with resume_on_completion=%s', async (resume) => {
+    const kit = load();
+    const notification = new Promise<Parameters<ExtensionAPI['sendMessage']>>((resolve) => {
+      kit.sendMessage.mockImplementationOnce((...args) => resolve(args));
+    });
+    await kit.execute('pidesk_bg_shell', { command: 'echo background-result', resume_on_completion: resume });
+    await expect(notification).resolves.toEqual([
+      expect.objectContaining({ display: true, content: expect.stringContaining('background-result') }),
+      { triggerTurn: resume, deliverAs: 'followUp' },
+    ]);
+  });
+
+  it('does not wake up the session when a background task was stopped', async () => {
+    const kit = load({
+      runSubagent: async () => {
+        throw new Error('The user stopped this subagent.');
+      },
+    });
+    await kit.execute('pidesk_task', {
+      description: 'Inspect docs',
+      prompt: 'Summarize the README.',
+      run_in_background: true,
+      resume_on_completion: true,
+    });
+    expect(kit.sendMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ details: { resumesAgent: false } }),
+      { triggerTurn: false, deliverAs: 'followUp' },
+    );
+  });
+});
 
 describe('Work session handoffs', () => {
   const tool = 'pidesk_create_session';

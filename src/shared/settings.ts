@@ -27,7 +27,7 @@ export const DEFAULT_SETTINGS: Settings = {
   suggestionModel: 'session',
   suggestionModelId: null,
   suggestionContext: SUGGESTION_DEFAULT_CONTEXT,
-  suggestionFullContext: false,
+  suggestionFullContext: true,
   workIdeas: true,
   workIdeasModel: 'session',
   workIdeasModelId: null,
