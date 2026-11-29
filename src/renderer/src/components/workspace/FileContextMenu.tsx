@@ -19,7 +19,7 @@ import { fname } from '@/lib/format';
 import { useT } from '@/lib/i18n';
 import { OpenTargetIcon } from '@/components/common/OpenTargetIcon';
 import { OPEN_TARGET_INFO, useOpenTargets } from '@/lib/open-targets';
-import { fail, sessionDraftKey } from '@/store/actions';
+import { fail, openWorkspaceArtifact, sessionDraftKey } from '@/store/actions';
 import { drafts, useDrafts } from '@/store/drafts';
 
 const HTML_FILE = /\.html?$/i;
@@ -63,7 +63,10 @@ export function FileMenuContent({ meta, path, directory = false, snapshot }: Men
     void call('sessions:openIn', ...args).catch(fail);
   };
   const makeArtifact = () => {
-    call('artifacts:fromFile', meta.id, path).then(() => toast.success(t('fileMenu.artifactSaved')), fail);
+    void call('artifacts:fromFile', meta.id, path).then((artifact) => {
+      openWorkspaceArtifact(meta.id, artifact.id, artifact.title);
+      toast.success(t('fileMenu.artifactSaved'));
+    }, fail);
   };
   return (
     <ContextMenuContent className="min-w-52">

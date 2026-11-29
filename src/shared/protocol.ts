@@ -6,6 +6,7 @@
 // forwarded unchanged to the agent host; the rest are handled by the main process.
 // Host → renderer traffic is a single stream of `HostEvent`s.
 import type { ActivityLog } from './activity';
+import type { BrowserTaskCommand, BrowserTaskDecision, BrowserTaskView } from './browser-task';
 import type { ShortcutOverrides } from './shortcuts';
 import type { PrBarSettings } from './pr-bar-settings';
 import type { Attachment, DecodedUserContent, PromptSubmission } from './attachments';
@@ -901,6 +902,7 @@ export const HOST_RESOURCES = [
   'artifacts',
   'activity',
   'sideChats',
+  'browserTasks',
 ] as const;
 export type HostResource = (typeof HOST_RESOURCES)[number];
 
@@ -1147,6 +1149,8 @@ export interface Settings {
   /** Play short synthesized sounds, except for the moments listed in `soundOff` (so a new moment is on by default). */
   sound: boolean;
   soundOff: SoundEvent[];
+  /** Where ordinary web links clicked in a conversation open. */
+  sessionLinkBrowser: 'built-in' | 'system';
   /** Draw ```mermaid blocks in replies as diagrams; off shows them as plain code. */
   renderMermaid: boolean;
   /** After a turn settles, predict the user's next message as ghost text in the composer. */
@@ -1318,6 +1322,10 @@ export interface Api {
   /** The SVG a diagram window was opened with, looked up by the token in its URL. */
   'diagram:get'(token: string): string | null;
   /** Opens a saved artifact in its own preview window (local files, so only for the machine this app runs on). */
+  'browser-task:select'(sid: string | null): void;
+  'browser-task:state'(sid: string): BrowserTaskView | null;
+  'browser-task:decide'(sid: string, id: string, decision: BrowserTaskDecision): void;
+  'browser-task:visible'(sid: string, id: string, visible: boolean): void;
   'artifacts:preview'(id: string): void;
   /** A screenshot of the artifact's page as a data URL (made once per version), or null when it cannot be rendered here. */
   'artifacts:thumbnail'(id: string): string | null;
@@ -1757,6 +1765,10 @@ export const MAIN_CHANNELS = [
   'settings:close',
   'diagram:open',
   'diagram:get',
+  'browser-task:select',
+  'browser-task:state',
+  'browser-task:decide',
+  'browser-task:visible',
   'artifacts:preview',
   'artifacts:thumbnail',
   'projects:list',
@@ -1816,6 +1828,8 @@ export interface PushEvents {
     url: string;
     disposition: 'default' | 'foreground-tab' | 'background-tab' | 'new-window' | 'other';
   };
+  /** A click in a workspace webview should focus its embedded frame. */
+  'workspace-web:focus': string;
   /** A notification was clicked: bring this session to the front. */
   'session:focus': string;
   /** A side chat window opened, closed or was pinned; `open: false` means it is gone, and `docked` that it went back inside its session. */
@@ -1832,6 +1846,7 @@ export const PUSH_CHANNELS: readonly PushChannel[] = [
   'settings:changed',
   'settings:section',
   'preview:open',
+  'workspace-web:focus',
   'session:focus',
   'side:window',
   'terminal:data',
@@ -1876,8 +1891,13 @@ export interface HostInitOptions {
 }
 export type HostMethod = (typeof HOST_CHANNELS)[number] | keyof HostInternal;
 
-export type MainToHost = { kind: 'call'; id: number; method: HostMethod; args: unknown[] };
+export type MainToHost =
+  | { kind: 'call'; id: number; method: HostMethod; args: unknown[] }
+  | { kind: 'browser-result'; id: string; ok: true; value: unknown }
+  | { kind: 'browser-result'; id: string; ok: false; error: string };
 export type HostToMain =
+  | { kind: 'browser-command'; id: string; sid: string; command: BrowserTaskCommand }
+  | { kind: 'browser-abort'; id: string }
   | { kind: 'result'; id: number; ok: true; value: unknown }
   | { kind: 'result'; id: number; ok: false; error: string }
   | { kind: 'event'; event: HostEvent };

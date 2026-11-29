@@ -17,6 +17,7 @@ import { copyText } from '@/components/common/Copy';
 import { InlineEdit } from '@/components/common/InlineEdit';
 import { AskDock, Transcript } from '@/components/thread/Transcript';
 import { Workspace } from '@/components/workspace/Workspace';
+import { BrowserTaskDock, useBrowserTaskApproval } from '@/components/workspace/BrowserTaskPane';
 import { IconBtn } from '@/components/workspace/PanelToolbar';
 import {
   DropdownMenu,
@@ -418,6 +419,7 @@ function CreatingThread({ preview }: { preview: NonNullable<AppState['creating']
 }
 
 function Thread({ s }: { s: SessionView }) {
+  const browserApproval = useBrowserTaskApproval(s.meta.id);
   const tabs = openWorkspaceTabs(s, canTerminal);
   const hidden = s.workspaceHidden;
   const expanded = !hidden && s.workspaceExpanded;
@@ -427,6 +429,7 @@ function Thread({ s }: { s: SessionView }) {
     <div className="relative flex h-full min-w-0 flex-col">
       <Transcript s={s} />
       <AskDock s={s} />
+      <BrowserTaskDock sid={s.meta.id} approval={browserApproval} />
       <CodeComposer />
     </div>
   );

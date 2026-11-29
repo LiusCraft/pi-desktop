@@ -53,6 +53,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/componen
 import { bridge, call, isMac, isRemote } from '@/lib/api';
 import { useT } from '@/lib/i18n';
 import { platformBinding, shortcutFor } from '@shared/shortcuts';
+import { WORKSPACE_WEB_PARTITION } from '@shared/workspace-web';
 import { shortcutFromEvent, useShortcutHint } from '@/lib/shortcut-keys';
 import { contentOf, onContent, wantContent } from '@/lib/change-content';
 import { fileDiffOf } from '@/lib/file-diff';
@@ -833,6 +834,7 @@ export function PreviewPanel({ s }: { s: SessionView }) {
 
   useEffect(() => {
     return bridge.on('preview:open', ({ partition, url, disposition }) => {
+      if (partition.startsWith(WORKSPACE_WEB_PARTITION)) return;
       // oxfmt-ignore
       const source = partition
         ? tabsRef.current.find((tab) => tab.partition === partition) ??

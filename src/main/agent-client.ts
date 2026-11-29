@@ -21,6 +21,10 @@ export class AgentClient {
     private readonly modulePath: string,
     private readonly init: () => HostInitOptions,
     private readonly onEvent: (event: HostEvent) => void,
+    private readonly browser?: {
+      run(message: Extract<HostToMain, { kind: 'browser-command' }>): Promise<unknown>;
+      abort(id: string): void;
+    },
   ) {}
 
   private spawn() {
@@ -33,7 +37,31 @@ export class AgentClient {
       process.stderr.write(d);
     });
     child.on('message', (msg: HostToMain) => {
+      if (this.child !== child) return;
       if (msg.kind === 'event') return this.onEvent(msg.event);
+      if (msg.kind === 'browser-abort') return this.browser?.abort(msg.id);
+      if (msg.kind === 'browser-command') {
+        const reply = (message: MainToHost) => {
+          if (this.child === child) child.postMessage(message);
+        };
+        void Promise.resolve()
+          .then(() => {
+            if (!this.browser) throw new Error('Browser is not available.');
+            return this.browser.run(msg);
+          })
+          .then(
+            (value) => reply({ kind: 'browser-result', id: msg.id, ok: true, value }),
+            (error) =>
+              reply({
+                kind: 'browser-result',
+                id: msg.id,
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+          )
+          .catch(() => {});
+        return;
+      }
       const p = this.pending.get(msg.id);
       if (!p) return;
       this.pending.delete(msg.id);

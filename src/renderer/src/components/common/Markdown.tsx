@@ -1,12 +1,11 @@
-import { t as tr, useT } from '@/lib/i18n';
+import { useT } from '@/lib/i18n';
 import { memo, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { createAnimatePlugin } from 'streamdown';
 import 'streamdown/styles.css';
 import { CheckIcon, ChevronRightIcon, CopyIcon } from 'lucide-react';
-import { toast } from 'sonner';
-import { call } from '@/lib/api';
+import { ConversationLink } from './ConversationLink';
 import { highlight, langOfFence } from '@/lib/highlight';
 import { remarkTrimAutolinks } from '@/lib/remark-autolink';
 import { cn } from '@/lib/utils';
@@ -135,7 +134,25 @@ export function CodeBlock({
 }
 
 const components: Components = {
-  a({ href, children }) {
+  a: markdownLink(),
+  pre({ children }) {
+    const code = (children as any)?.props;
+    const lang = /language-([\w+-]+)/.exec(code?.className ?? '')?.[1] ?? '';
+    const text = String(code?.children ?? '').replace(/\n$/, '');
+    if (lang !== 'mermaid') return <CodeBlock lang={lang} code={text} />;
+    return <MermaidBlock code={text} fallback={(extra) => <CodeBlock lang={lang} code={text} extra={extra} />} />;
+  },
+  table({ children }) {
+    return (
+      <div className="overflow-x-auto">
+        <table>{children}</table>
+      </div>
+    );
+  },
+};
+
+function markdownLink(sid?: string): Components['a'] {
+  return function Link({ href, children }) {
     if (href?.startsWith(FILE_SCHEME)) {
       // Markdown percent-encodes non-ASCII characters in a link target (下午好 → %E4%B8%8B…).
       let ref = href.slice(FILE_SCHEME.length);
@@ -156,33 +173,12 @@ const components: Components = {
       );
     }
     return (
-      <a
-        href={href}
-        onClick={(e) => {
-          e.preventDefault();
-          if (href && /^https?:\/\//i.test(href))
-            call('app:openExternal', href).catch(() => toast.error(tr('md.openLinkFailed')));
-        }}
-      >
+      <ConversationLink href={href} sid={sid}>
         {children}
-      </a>
+      </ConversationLink>
     );
-  },
-  pre({ children }) {
-    const code = (children as any)?.props;
-    const lang = /language-([\w+-]+)/.exec(code?.className ?? '')?.[1] ?? '';
-    const text = String(code?.children ?? '').replace(/\n$/, '');
-    if (lang !== 'mermaid') return <CodeBlock lang={lang} code={text} />;
-    return <MermaidBlock code={text} fallback={(extra) => <CodeBlock lang={lang} code={text} extra={extra} />} />;
-  },
-  table({ children }) {
-    return (
-      <div className="overflow-x-auto">
-        <table>{children}</table>
-      </div>
-    );
-  },
-};
+  };
+}
 
 const urlTransform = (url: string) => (url.startsWith(FILE_SCHEME) ? url : defaultUrlTransform(url));
 
@@ -195,21 +191,24 @@ export const Markdown = memo(function Markdown({
   className,
   children,
   animate,
+  sid,
 }: {
   text: string;
+  sid?: string;
   className?: string;
   children?: ReactNode;
   animate?: boolean;
 }) {
   // The plugin remembers how much text was already shown, so it lives as long as the component.
   const fade = useMemo(() => createAnimatePlugin(FADE), []);
+  const markdownComponents = useMemo(() => (sid ? { ...components, a: markdownLink(sid) } : components), [sid]);
   useLayoutEffect(() => fade.commit());
   return (
     <div className={cn('prose-chat', className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkTrimAutolinks, remarkFileRefs]}
         rehypePlugins={animate ? [fade.rehypePlugin] : undefined}
-        components={components}
+        components={markdownComponents}
         urlTransform={urlTransform}
       >
         {text}

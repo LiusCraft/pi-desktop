@@ -34,6 +34,26 @@ export const ARTIFACT_THUMBNAIL = {
 export const artifactThumbnailName = (version: number) => `thumbnail-${version}.jpg`;
 
 export const ARTIFACT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const ARTIFACT_PREVIEW_SCHEME = 'pidesk-artifact';
+export const ARTIFACT_PREVIEW_PARTITION = 'pi-workspace-artifact-';
+
+export function artifactPreviewId(address: string): string | null {
+  try {
+    const url = new URL(address);
+    return url.protocol === `${ARTIFACT_PREVIEW_SCHEME}:` &&
+      !url.username &&
+      !url.password &&
+      !url.port &&
+      ARTIFACT_ID_PATTERN.test(url.hostname)
+      ? url.hostname
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export const artifactPreviewUrl = (id: string, version: number) =>
+  `${ARTIFACT_PREVIEW_SCHEME}://${id}/${ARTIFACT_ENTRY}?v=${version}`;
 
 export interface ArtifactMeta {
   id: string;

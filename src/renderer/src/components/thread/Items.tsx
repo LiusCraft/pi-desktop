@@ -95,6 +95,7 @@ import {
   answerUi,
   dismissSuggested,
   doSuggestedHere,
+  fail,
   forkSession,
   openAgent,
   openContextReference,
@@ -102,6 +103,7 @@ import {
   openFileRef,
   openPlan,
   openSession,
+  openWorkspaceArtifact,
   sessionDraftKey,
   startSuggested,
   toggleCompactionHistory,
@@ -165,7 +167,7 @@ export const UserItem = memo(function UserItem({
           data-selectable
           className="max-w-[85%] rounded-2xl bg-user-bubble px-4 py-2.5 break-words whitespace-pre-wrap"
         >
-          <InlineMessage text={typed} references={attached?.references ?? []} />
+          <InlineMessage text={typed} references={attached?.references ?? []} sid={sid} />
         </div>
       )}
       <MessageActions sid={sid} item={item} text={item.text} />
@@ -685,9 +687,9 @@ export const SuggestItem = memo(function SuggestItem({ sid, item }: { sid: strin
 
 // ------------------------------------------------------------ assistant text and notes
 
-export const TextItem = memo(function TextItem({ item }: { item: ItemOf<'text'> }) {
+export const TextItem = memo(function TextItem({ item, sid }: { item: ItemOf<'text'>; sid: string }) {
   return (
-    <Markdown text={item.text} animate={!!item.live}>
+    <Markdown text={item.text} animate={!!item.live} sid={sid}>
       {item.live && <span className="ml-0.5 inline-block size-2 animate-pulse rounded-full bg-primary align-middle" />}
     </Markdown>
   );
@@ -973,16 +975,23 @@ const readImageSrc = (tool: ToolState) => (tool.preview?.type === 'image' ? tool
 /** Tool name and action of the call that saves an artifact; its result names the id in parentheses. */
 const ARTIFACT_TOOL = 'artifact_manage';
 const ARTIFACT_SAVE = 'save';
-const ARTIFACT_RESULT_ID = /\(([a-z0-9][a-z0-9-]*)\)/;
+const ARTIFACT_RESULT_ID = /\(([a-z0-9][a-z0-9-]{0,63})\) as version \d+/;
 
-function ArtifactPreviewButton({ tool }: { tool: ToolState }) {
+function ArtifactPreviewButton({ sid, tool }: { sid: string; tool: ToolState }) {
   const t = useT();
   const id = ARTIFACT_RESULT_ID.exec(tool.output ?? '')?.[1];
   if (!id) return null;
   return (
     <button
       className="w-full border-t px-3 py-1 text-left text-xs text-primary hover:bg-accent"
-      onClick={() => void call('artifacts:preview', id).catch(() => {})}
+      onClick={() =>
+        void call('artifacts:list')
+          .then((items) => {
+            const artifact = items.find((item) => item.id === id);
+            openWorkspaceArtifact(sid, id, artifact?.title ?? id);
+          })
+          .catch(fail)
+      }
     >
       {t('tool.preview')}
     </button>
@@ -1238,7 +1247,7 @@ const ToolRow = memo(function ToolRow({ sid, tool, rowIds }: { sid: string; tool
           <div className="overflow-hidden rounded-lg border bg-code">
             <ToolDetail sid={sid} tool={tool} rowIds={rowIds} />
             {bareName(tool.name) === ARTIFACT_TOOL && tool.args?.action === ARTIFACT_SAVE && tool.status === 'done' && (
-              <ArtifactPreviewButton tool={tool} />
+              <ArtifactPreviewButton sid={sid} tool={tool} />
             )}
             {isFileTool(tool) && tool.status === 'done' && tool.kind !== 'read' && (
               <button

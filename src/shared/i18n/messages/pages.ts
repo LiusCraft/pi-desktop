@@ -171,6 +171,7 @@ export const pages = defineMessages({
   'artifacts.statePublished': { en: 'Published', zh: '已发布' },
   'artifacts.stateOutdated': { en: 'Unpublished updates', zh: '有未发布的更新' },
   'artifacts.preview': { en: 'Preview', zh: '预览' },
+  'artifacts.loading': { en: 'Loading prototype…', zh: '正在加载原型…' },
   'artifacts.confirmDeletePublished': {
     en: 'Delete "{title}"? The published copy in the bucket is deleted too.',
     zh: '删除「{title}」？存储桶里已发布的副本也会一并删除。',

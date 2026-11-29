@@ -90,6 +90,51 @@ const keyboardDemo: Scenario = {
   ],
 };
 
+const browserDemo: Scenario = {
+  match: (p) => /^browser test demo https?:\/\/\S+$/i.test(p),
+  steps: [
+    ({ prompt }) => [call('pidesk_browser_task', { action: 'open', url: prompt.slice(prompt.lastIndexOf(' ') + 1) })],
+    ({ results }) => {
+      const last = results.at(-1);
+      return last && !last.isError
+        ? [call('pidesk_browser_task', { action: 'snapshot', tab: JSON.parse(last.text).tab })]
+        : [text('Browser task stopped.')];
+    },
+    ({ results }) => {
+      const last = results.at(-1);
+      if (!last || last.isError) return [text('Browser task stopped.')];
+      const { tab, page } = JSON.parse(last.text);
+      const ref = page.controls.find((control: { label: string; ref: string }) => control.label === 'Test name')?.ref;
+      return ref
+        ? [call('pidesk_browser_task', { action: 'fill', tab, ref, text: 'demo value' })]
+        : [text('No Test name control.')];
+    },
+    ({ results }) => {
+      const last = results.at(-1);
+      return last && !last.isError
+        ? [
+            call('pidesk_browser_task', {
+              action: 'handoff',
+              tab: JSON.parse(last.text).tab,
+              instructions: 'Click Confirm on the test page.',
+            }),
+          ]
+        : [text('Browser task stopped.')];
+    },
+    ({ results }) => {
+      const last = results.at(-1);
+      return last && !last.isError
+        ? [call('pidesk_browser_task', { action: 'snapshot', tab: JSON.parse(last.text).tab })]
+        : [text('Browser task stopped.')];
+    },
+    ({ results }) => {
+      const last = results.at(-1);
+      const texts = last && !last.isError ? JSON.parse(last.text).page.text : [];
+      return [text(texts.includes('Confirmed demo value') ? 'Browser test confirmed.' : 'No confirmation found.')];
+    },
+  ],
+};
+
 const scenarios: Scenario[] = [
   {
     match: (p) => /交给新会话|hand off to a new session/i.test(p),
@@ -566,9 +611,7 @@ function respond(context: any) {
     messages.some((m) => m.role === 'system' && JSON.stringify(m).includes(WORK_MARKER)) &&
     !prompt.startsWith(SUBAGENT_MARK);
   const planMode = after.some((m) => m.role === 'user' && contentText(m).startsWith(PLAN_MODE_MARKER));
-  const sc = keyboardDemo.match(prompt)
-    ? keyboardDemo
-    : (work ? workScenarios : scenarios).find((s) => s.match(prompt));
+  const sc = [keyboardDemo, browserDemo, ...(work ? workScenarios : scenarios)].find((s) => s.match(prompt));
   if (!sc) return msg(work ? WORK_GREETING : GREETING);
 
   // Plan mode: insert an pidesk_exit_plan_mode call before the first editing step.

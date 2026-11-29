@@ -14,16 +14,17 @@ import {
   SquareTerminalIcon,
   XIcon,
 } from 'lucide-react';
-import { WORKSPACE_WEB_PARTITION } from '@shared/workspace-web';
 import { SideChatView } from '@/components/side/SideChat';
 import { fname } from '@/lib/format';
-import { canTerminal } from '@/lib/api';
+import { bridge, canTerminal } from '@/lib/api';
+import { WORKSPACE_WEB_PARTITION } from '@shared/workspace-web';
 import { useT } from '@/lib/i18n';
 import {
   closeDetail,
   closeNewWorkspaceTab,
   closeWorkspaceResource,
   openNewWorkspaceTab,
+  openWorkspaceWebLink,
   reorderWorkspaceTab,
   selectWorkspaceTab,
   togglePanel,
@@ -44,6 +45,9 @@ import type { SessionView, WorkspaceTab } from '@/store/types';
 import { IconBtn } from './PanelToolbar';
 import { WorkPanel, DetailPanel, DiffPanel, FilesPanel, PreviewPanel, TasksPanel, WorkspaceFilePanel } from './Panels';
 import { NewWorkspaceTab } from './NewWorkspaceTab';
+import { WorkspaceBrowser } from './WorkspaceBrowser';
+import { WorkspaceArtifact } from './WorkspaceArtifact';
+import { BrowserTaskPane } from './BrowserTaskPane';
 import { TerminalPanel } from './TerminalPanel';
 
 const TABS = {
@@ -132,6 +136,16 @@ export function Workspace({ s, tabs }: { s: SessionView; tabs: WorkspaceTab[] })
   const draggedTab = useRef<WorkspaceTab | null>(null);
   const [insertion, setInsertion] = useState<{ tab: WorkspaceTab; edge: WorkspaceTabEdge } | null>(null);
   const focusAfterMove = useRef<WorkspaceTab | null>(null);
+
+  useEffect(
+    () =>
+      bridge.on('preview:open', ({ partition, url, disposition }) => {
+        if (partition.startsWith(WORKSPACE_WEB_PARTITION)) {
+          openWorkspaceWebLink(sid, partition, url, disposition === 'background-tab');
+        }
+      }),
+    [sid],
+  );
 
   useLayoutEffect(() => {
     const tab = focusAfterMove.current;
@@ -224,9 +238,15 @@ export function Workspace({ s, tabs }: { s: SessionView; tabs: WorkspaceTab[] })
             } else if (isWorkspaceResource(tab)) {
               const resource = s.workspaceResources.find((resource) => resource.id === tab);
               if (!resource) return null;
-              Icon = resource.kind === 'file' ? FileIcon : GlobeIcon;
-              title = resource.kind === 'file' ? resource.detail.path : resource.url;
-              label = resource.kind === 'file' ? fname(resource.detail.path) : new URL(resource.url).host;
+              Icon = resource.kind === 'web' || resource.kind === 'browser-task' ? GlobeIcon : FileIcon;
+              if (resource.kind === 'artifact') label = title = resource.title;
+              else if (resource.kind === 'browser-task') {
+                title = resource.task.origin;
+                label = t('browserTask.title');
+              } else {
+                title = resource.kind === 'file' ? resource.detail.path : resource.url;
+                label = resource.kind === 'file' ? fname(resource.detail.path) : new URL(resource.url).host;
+              }
             } else if (tab === 'new') {
               Icon = PlusIcon;
               label = t('panel.newTab');
@@ -329,13 +349,12 @@ export function Workspace({ s, tabs }: { s: SessionView; tabs: WorkspaceTab[] })
           content =
             resource.kind === 'file' ? (
               <WorkspaceFilePanel s={s} d={resource.detail} />
+            ) : resource.kind === 'artifact' ? (
+              <WorkspaceArtifact id={resource.artifactId} />
+            ) : resource.kind === 'browser-task' ? (
+              <BrowserTaskPane sid={sid} task={resource.task} visible={visible} />
             ) : (
-              <webview
-                src={resource.url}
-                partition={`${WORKSPACE_WEB_PARTITION}${resource.id.slice('resource:'.length)}`}
-                title={resource.url}
-                className="size-full border-0 bg-white"
-              />
+              <WorkspaceBrowser id={resource.id} url={resource.url} />
             );
         } else {
           const { Panel } = TABS[tab];

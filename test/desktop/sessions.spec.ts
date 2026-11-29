@@ -146,7 +146,14 @@ test('the workspace new tab opens a file and an HTTP page', async () => {
   await enter('src/App.jsx', 'Show right workspace');
   const file = page.getByRole('tabpanel', { name: 'App.jsx' });
   await expect(file).toContainText('function App');
-  const server = createServer((_req, res) => res.end('Workspace URL test'));
+  const server = createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end(
+      req.url === '/'
+        ? '<input aria-label="Name"><a href="/terms" target="_blank" rel="noreferrer">Terms</a>'
+        : '<h1>Terms</h1>',
+    );
+  });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
@@ -156,7 +163,9 @@ test('the workspace new tab opens a file and an HTTP page', async () => {
   try {
     await enter(url, 'New workspace tab');
     const web = page.getByRole('tabpanel', { name: host });
-    await expect(web.locator('webview')).toBeVisible();
+    const embeddedPage = web.locator('webview[aria-label="Web address"]');
+    await expect(embeddedPage).toBeVisible();
+    await expect(web.locator('webview[title], webview[data-pi-tooltip]')).toHaveCount(0);
     const guestId = () =>
       app.evaluate(
         ({ webContents }, target) =>
@@ -164,7 +173,35 @@ test('the workspace new tab opens a file and an HTTP page', async () => {
         url,
       );
     await expect.poll(guestId).toBeDefined();
-    const originalGuest = await guestId();
+    const originalGuest = (await guestId())!;
+    const guestBounds = (selector: string) =>
+      app.evaluate(
+        ({ webContents }, [id, selector]) =>
+          webContents.fromId(id)!.executeJavaScript(`(() => {
+        const box = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
+        return box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null;
+      })()`),
+        [originalGuest, selector] as const,
+      );
+    const clickGuest = async (selector: string) => {
+      await expect.poll(() => guestBounds(selector)).not.toBeNull();
+      const point = await guestBounds(selector);
+      const frame = (await web.locator('webview').boundingBox())!;
+      await page.mouse.click(frame.x + point.x, frame.y + point.y);
+    };
+    await clickGuest('input');
+    const readGuest = (expression: string) =>
+      app.evaluate(({ webContents }, [id, code]) => webContents.fromId(id)!.executeJavaScript(code), [
+        originalGuest,
+        expression,
+      ] as const);
+    await expect.poll(() => readGuest('document.hasFocus() && document.activeElement.tagName === "INPUT"')).toBe(true);
+    // Playwright's Page keyboard targets the shell renderer, not the Electron webview guest.
+    await app.evaluate(({ webContents }, id) => {
+      const guest = webContents.fromId(id)!;
+      for (const keyCode of 'Browser test') guest.sendInputEvent({ type: 'char', keyCode });
+    }, originalGuest);
+    await expect.poll(() => readGuest('document.querySelector("input").value')).toBe('Browser test');
     const dock = page.getByRole('tablist', { name: 'Panels' });
     const fileTab = dock.getByRole('tab', { name: 'App.jsx' });
     const webTab = dock.getByRole('tab', { name: host });
@@ -179,9 +216,119 @@ test('the workspace new tab opens a file and an HTTP page', async () => {
     await expect(file).toBeHidden();
     await fileTab.click();
     await expect(file).toBeVisible();
+    await webTab.click();
+    const addressBar = web.getByRole('textbox', { name: 'Web address' });
+    const next = `${url}next`;
+    await addressBar.fill(next);
+    await addressBar.press('Enter');
+    await expect(web.getByRole('button', { name: 'Back', exact: true })).toBeEnabled();
+    await web.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(addressBar).toHaveValue(url);
+    await web.getByRole('button', { name: 'Forward', exact: true }).click();
+    await expect(addressBar).toHaveValue(next);
+    await addressBar.fill('file:///tmp/not-a-web-page');
+    await addressBar.press('Enter');
+    await expect(web.getByRole('alert')).toHaveText('Enter a valid HTTP or HTTPS address');
+    await web.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(addressBar).toHaveValue(url);
+    await clickGuest('a');
+    await expect(page.getByRole('textbox', { name: 'Web address' })).toHaveValue(`${url}terms`);
   } finally {
     server.close();
   }
+});
+
+test('a visible browser test pauses and resumes on the same page', async () => {
+  let pageLoads = 0;
+  const server = createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (req.url === '/check') pageLoads++;
+    res.end(
+      `<label>Test name <input></label><button onclick="document.querySelector('output').textContent = 'Confirmed ' + document.querySelector('input').value">Confirm</button><output></output>`,
+    );
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Expected an HTTP test port');
+  const url = `http://127.0.0.1:${address.port}/check`;
+  try {
+    const prompt = page.getByPlaceholder('Describe a task or ask a question');
+    await prompt.fill(`Browser test demo ${url}`);
+    await prompt.press('Enter');
+    const approve = page.getByRole('button', { name: 'Allow this task' });
+    await expect(approve).toBeVisible();
+    expect(pageLoads).toBe(0);
+    await approve.click();
+    const pane = page.getByRole('tabpanel', { name: 'Browser task' });
+    const resume = pane.getByRole('button', { name: 'Resume AI' });
+    await expect(resume).toBeVisible();
+    await expect(pane.getByRole('status')).toHaveText('Click Confirm on the test page.');
+    const guest = () =>
+      app.evaluate(({ webContents }, url) => webContents.getAllWebContents().find((w) => w.getURL() === url)?.id, url);
+    const id = (await guest())!;
+    const point = await app.evaluate(
+      ({ webContents }, id) =>
+        webContents.fromId(id)!.executeJavaScript(`(() => {
+      const button = document.querySelector('button').getBoundingClientRect();
+      return { x: button.x + button.width / 2, y: button.y + button.height / 2, value: document.querySelector('input').value };
+    })()`),
+      id,
+    );
+    expect(point.value).toBe('demo value');
+    const box = (await pane.locator('webview').boundingBox())!;
+    await page.mouse.click(box.x + point.x, box.y + point.y);
+    await resume.click();
+    await expect(page.getByText('Browser test confirmed.', { exact: true })).toBeVisible();
+    expect(await guest()).toBe(id);
+    expect(pageLoads).toBe(1);
+    await pane.getByRole('button', { name: 'Cancel task' }).click();
+    await expect(pane).toHaveCount(0);
+  } finally {
+    server.close();
+  }
+});
+
+test('a saved prototype opens and stays interactive in the workspace', async () => {
+  await startSession('添加深色模式');
+  await expect(page.getByRole('button', { name: 'Rewind to here', exact: true })).toBeEnabled({ timeout: 60_000 });
+  const [meta] = await page.evaluate(() => window.piDesktop.invoke('sessions:list'));
+  const html = path.join(meta.cwd, 'prototype.html');
+  fs.writeFileSync(
+    html,
+    `<button onclick="this.textContent = 'Clicked'">Prototype</button><script>
+    fetch('./index.html').then(r => r.text()).then(() => document.body.dataset.asset = 'ok');
+  </script>`,
+  );
+  await addWorkspaceTab('Files', 'titlebar');
+  await page
+    .getByRole('tabpanel', { name: 'Files' })
+    .getByRole('treeitem', { name: 'prototype.html', exact: true })
+    .click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Save as artifact' }).click();
+  const view = page.getByRole('tabpanel', { name: 'prototype' }).locator('webview');
+  await expect(view).toBeVisible();
+  const guest = () =>
+    app.evaluate(
+      ({ webContents }) => webContents.getAllWebContents().find((w) => w.getURL().startsWith('pidesk-artifact://'))?.id,
+    );
+  await expect.poll(guest).toBeDefined();
+  const id = (await guest())!;
+  const read = (expression: string) =>
+    app.evaluate(({ webContents }, [id, code]) => webContents.fromId(id)!.executeJavaScript(code), [
+      id,
+      expression,
+    ] as const);
+  await expect.poll(() => read('document.body.dataset.asset')).toBe('ok');
+  expect(await read('typeof window.piDesktop')).toBe('undefined');
+  expect(await read(`fetch('file:///C:/Windows/win.ini').then(() => 'read', () => 'blocked')`)).toBe('blocked');
+  const frame = (await view.boundingBox())!;
+  await page.mouse.click(frame.x + 30, frame.y + 18);
+  await expect.poll(() => read('document.querySelector("button").textContent')).toBe('Clicked');
+  await page.getByRole('tab', { name: 'Files', exact: true }).click();
+  await page.getByRole('tab', { name: 'prototype', exact: true }).click();
+  expect(await guest()).toBe(id);
+  expect(await read('document.querySelector("button").textContent')).toBe('Clicked');
 });
 
 test('workspace tabs can be reordered with the keyboard and remember their order', async () => {
