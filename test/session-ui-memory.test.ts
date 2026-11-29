@@ -100,6 +100,18 @@ describe('workspace tab order', () => {
     expect(openWorkspaceTabs(s, true)).toEqual(['resource:site', 'tasks', 'diff']);
   });
 
+  it('rejects moves involving closed tabs and keeps their slots on valid moves', () => {
+    const s = emptySession({ ...meta, id: 'closed-tab-slot' });
+    s.panels = { ...DEFAULT_PANELS, diff: true, tasks: true };
+    s.workspaceTabOrder = ['tasks', 'preview', 'diff'];
+    expect(moveWorkspaceTab(s, true, 'preview', 'tasks', 'before')).toBe(false);
+    expect(moveWorkspaceTab(s, true, 'tasks', 'preview', 'before')).toBe(false);
+    expect(moveWorkspaceTab(s, true, 'tasks', 'tasks', 'after')).toBe(false);
+    expect(moveWorkspaceTab(s, true, 'diff', 'tasks', 'before')).toBe(true);
+    s.panels.preview = true;
+    expect(openWorkspaceTabs(s, true)).toEqual(['diff', 'preview', 'tasks']);
+  });
+
   it('restores only built-in tab order for the matching session', () => {
     const id = 'ordered-panels';
     writePanels(id, { ...DEFAULT_PANELS, diff: true, tasks: true, terminal: true });

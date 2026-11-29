@@ -241,6 +241,12 @@ export function Workspace({ s, tabs }: { s: SessionView; tabs: WorkspaceTab[] })
                 data-state={active === tab ? 'active' : 'inactive'}
                 data-insert={insertion?.tab === tab ? insertion.edge : undefined}
                 className="workspace-tab panel-tab gap-1 pr-1.5 pl-2.5"
+                onDragStart={(event) => {
+                  draggedTab.current = tab;
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData(WORKSPACE_TAB_DRAG_TYPE, tab);
+                  event.dataTransfer.setDragImage(event.currentTarget, 16, 16);
+                }}
                 onDragOver={(event) => {
                   if (!draggedTab.current || draggedTab.current === tab) return;
                   event.preventDefault();
@@ -275,12 +281,6 @@ export function Workspace({ s, tabs }: { s: SessionView; tabs: WorkspaceTab[] })
                   title={title ?? label}
                   draggable={tabs.length > 1}
                   className="flex h-full min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&[draggable=true]]:cursor-grab"
-                  onDragStart={(event) => {
-                    draggedTab.current = tab;
-                    event.dataTransfer.effectAllowed = 'move';
-                    event.dataTransfer.setData(WORKSPACE_TAB_DRAG_TYPE, tab);
-                    event.dataTransfer.setDragImage(event.currentTarget.parentElement ?? event.currentTarget, 16, 16);
-                  }}
                   onDragEnd={finishDrag}
                   onClick={() => selectWorkspaceTab(sid, tab)}
                   onKeyDown={(event) => onKeyDown(event, tab)}

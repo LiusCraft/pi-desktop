@@ -98,7 +98,7 @@ vi.mock('../src/renderer/src/components/workspace/PathTree', () => ({
 const { Main } = await import('../src/renderer/src/components/layout/Main');
 const { toolFromArgs } = await import('../src/renderer/src/lib/tools');
 const { NewWorkspaceTabButton, Workspace } = await import('../src/renderer/src/components/workspace/Workspace');
-const { openWorkspaceTabs, readWorkspaceTab } = await import('../src/renderer/src/store/layout');
+const { openWorkspaceTabs, readWorkspaceTab, readWorkspaceTabOrder } = await import('../src/renderer/src/store/layout');
 const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip');
 const { emptySession } = await import('../src/renderer/src/store/transcript');
 const { getApp, setApp, updateSession, useApp } = await import('../src/renderer/src/store/app');
@@ -237,6 +237,127 @@ beforeEach(() => {
 });
 
 describe('Workspace tabs', () => {
+  it('previews drop positions, ignores canceled and external drags, and moves only the tab buttons', () => {
+    updateSession(id, (s) => {
+      s.panels.tasks = true;
+    });
+    render(<MountedPanel />);
+    const dock = within(screen.getByRole('tablist', { name: 'Panels' }));
+    const tasks = dock.getByRole('tab', { name: 'Background tasks' });
+    const changes = dock.getByRole('tab', { name: 'Changes' });
+    const panel = screen.getByRole('tabpanel', { name: 'Background tasks' });
+    const target = tasks.parentElement!;
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 100, 32));
+    const order = () => dock.getAllByRole('tab');
+    const dataTransfer = {
+      effectAllowed: 'none',
+      dropEffect: 'none',
+      setData() {},
+      setDragImage: vi.fn<DataTransfer['setDragImage']>(),
+    };
+    // jsdom has no native drag session; send drag events with pointer coordinates and a transfer object.
+    const drag = (element: HTMLElement, type: string, init?: MouseEventInit) =>
+      fireEvent(
+        element,
+        Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, ...init }), { dataTransfer }),
+      );
+
+    expect(drag(target, 'dragover', { clientX: 125 })).toBe(true);
+    expect(drag(target, 'drop', { clientX: 125 })).toBe(true);
+    expect(target.hasAttribute('data-insert')).toBe(false);
+    expect(order()).toEqual([tasks, changes]);
+
+    drag(changes, 'dragstart');
+    expect(dataTransfer.effectAllowed).toBe('move');
+    expect(dataTransfer.setDragImage).toHaveBeenCalledWith(changes.parentElement, 16, 16);
+    expect(drag(changes, 'dragover')).toBe(true);
+    expect(drag(changes, 'drop')).toBe(true);
+    expect(drag(target, 'dragover', { clientX: 175 })).toBe(false);
+    expect(dataTransfer.dropEffect).toBe('move');
+    expect(target.getAttribute('data-insert')).toBe('after');
+    drag(changes, 'dragleave', { relatedTarget: target });
+    expect(target.getAttribute('data-insert')).toBe('after');
+    drag(target, 'dragover', { clientX: 125 });
+    drag(target, 'dragover', { clientX: 130 });
+    expect(target.getAttribute('data-insert')).toBe('before');
+    drag(tasks, 'dragleave', { relatedTarget: dock.getByRole('button', { name: 'Close Background tasks' }) });
+    expect(target.getAttribute('data-insert')).toBe('before');
+    drag(target, 'dragleave');
+    expect(target.hasAttribute('data-insert')).toBe(false);
+    drag(target, 'dragover', { clientX: 125 });
+    drag(changes, 'dragend');
+    expect(target.hasAttribute('data-insert')).toBe(false);
+    expect(order()).toEqual([tasks, changes]);
+    expect(readWorkspaceTabOrder(id)).toEqual([]);
+
+    drag(changes, 'dragstart');
+    drag(target, 'drop', { clientX: 175 });
+    expect(order()).toEqual([tasks, changes]);
+    expect(readWorkspaceTabOrder(id)).toEqual([]);
+    drag(changes, 'dragstart');
+    drag(target, 'dragover', { clientX: 125 });
+    expect(drag(target, 'drop', { clientX: 125 })).toBe(false);
+    expect(target.hasAttribute('data-insert')).toBe(false);
+    expect(order()).toEqual([changes, tasks]);
+    expect(readWorkspaceTabOrder(id)).toEqual(['diff', 'tasks']);
+    expect(screen.getByRole('tabpanel', { name: 'Background tasks' })).toBe(panel);
+  });
+
+  it('moves the focused tab with Shift+Arrow, preserving focus and respecting the ends', () => {
+    updateSession(id, (s) => {
+      s.panels.tasks = true;
+      s.activeTab = 'diff';
+    });
+    render(<MountedPanel />);
+    const dock = screen.getByRole('tablist', { name: 'Panels' });
+    const changes = within(dock).getByRole('tab', { name: 'Changes' });
+    const tasks = within(dock).getByRole('tab', { name: 'Background tasks' });
+    const order = () => within(dock).getAllByRole('tab');
+    changes.focus();
+    fireEvent.keyDown(changes, { key: 'ArrowRight', shiftKey: true });
+    expect(order()).toEqual([tasks, changes]);
+    fireEvent.keyDown(changes, { key: 'ArrowLeft', shiftKey: true });
+    expect(order()).toEqual([changes, tasks]);
+    expect(document.activeElement).toBe(changes);
+    expect(changes.getAttribute('aria-selected')).toBe('true');
+    expect(readWorkspaceTabOrder(id)).toEqual(['diff', 'tasks']);
+    fireEvent.keyDown(changes, { key: 'ArrowRight', shiftKey: true });
+    expect(order()).toEqual([tasks, changes]);
+    expect(document.activeElement).toBe(changes);
+    expect(dock.lastElementChild).toBe(within(dock).getByRole('button', { name: 'New workspace tab' }));
+    fireEvent.keyDown(changes, { key: 'ArrowLeft', shiftKey: true, ctrlKey: true });
+    expect(order()).toEqual([tasks, changes]);
+    expect(document.activeElement).toBe(tasks);
+    expect(tasks.getAttribute('aria-selected')).toBe('true');
+
+    fireEvent.keyDown(tasks, { key: 'End', shiftKey: true });
+    expect(order()).toEqual([tasks, changes]);
+    expect(document.activeElement).toBe(changes);
+    expect(changes.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('ignores corrupt tab order data and filters out duplicates and transient tabs', () => {
+    const key = `pd_workspace_tab_order:${id}`;
+    localStorage.setItem(key, '{');
+    expect(readWorkspaceTabOrder(id)).toEqual([]);
+    localStorage.setItem(key, JSON.stringify(['diff', 'side:chat', 'diff', null, 'tasks']));
+    expect(readWorkspaceTabOrder(id)).toEqual(['diff', 'tasks']);
+  });
+
+  it('removes runtime side tabs from the order after the host exits', async () => {
+    updateSession(id, (s) => {
+      s.panels.tasks = true;
+      s.sideTabs = ['side:chat'];
+      s.workspaceTabOrder = ['side:chat', 'diff', 'tasks'];
+      s.activeTab = 'side:chat';
+    });
+    handleHostEvent({ type: 'host_exit', code: 1, stderr: '' });
+    await waitFor(() => expect(getApp().sessions[id].sideTabs).toEqual([]));
+    const s = getApp().sessions[id];
+    expect(s.workspaceTabOrder).toEqual(['diff', 'tasks']);
+    expect(s.activeTab).toBe('diff');
+  });
+
   it('shows live session, branch and PR information and routes changes to the existing Diff tab', async () => {
     invoke.mockImplementation((channel, ...args) => {
       if (channel === 'sessions:sideList') return Promise.resolve([]);
@@ -406,16 +527,24 @@ describe('Workspace tabs', () => {
       return host(channel, ...args);
     });
     render(<MountedPanel />);
-    const enter = async (value: string) => {
+    const enter = async (value: string, moveNewTab = false) => {
       const page = within(newWorkspaceTab());
+      if (moveNewTab)
+        fireEvent.keyDown(screen.getByRole('tab', { name: 'New tab' }), { key: 'ArrowLeft', shiftKey: true });
       const field = page.getByRole('textbox', { name: 'File path or URL' });
+      if (moveNewTab) field.focus();
       expect(document.activeElement).toBe(field);
       fireEvent.change(field, { target: { value } });
       fireEvent.click(page.getByRole('button', { name: 'Open' }));
     };
 
-    await enter('src/app.ts');
+    await enter('src/app.ts', true);
     const file = await screen.findByRole('tabpanel', { name: 'app.ts' });
+    const dock = within(screen.getByRole('tablist', { name: 'Panels' }));
+    expect(dock.getAllByRole('tab')).toEqual([
+      dock.getByRole('tab', { name: 'app.ts' }),
+      dock.getByRole('tab', { name: 'Changes' }),
+    ]);
     expect(invoke).toHaveBeenCalledWith('sessions:workspaceFile', id, 'src/app.ts');
     await enter('/local/notes.txt');
     expect(await screen.findByRole('tabpanel', { name: 'notes.txt' })).toBeTruthy();
