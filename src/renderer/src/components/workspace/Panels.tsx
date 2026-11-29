@@ -69,7 +69,7 @@ import {
   FIND_EVENT,
   findTarget,
   loadChanges,
-  loadFiles,
+  refreshFiles,
   openAgent,
   openDiffRef,
   openFileRef,
@@ -1139,7 +1139,7 @@ export function FilesPanel({ s }: { s: SessionView }) {
             {t(flat ? 'panel.treeView' : 'panel.flatView')}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => void loadFiles(id, true)}>
+          <DropdownMenuItem onSelect={() => void refreshFiles(id)}>
             <RefreshCwIcon />
             {t('panel.refresh')}
           </DropdownMenuItem>

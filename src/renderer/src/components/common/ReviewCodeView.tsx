@@ -229,7 +229,6 @@ export const ReviewCodeView = forwardRef<ReviewHandle, ReviewProps>(function Rev
             });
           if (sid && composing && selection?.id === item.id)
             annotations.push({ lineNumber: ordered(selection.range)[1], metadata: { kind: 'composer' } });
-          const signature = `${item.text.length}:${item.path}|${annotations.map((a) => `${a.lineNumber}${a.metadata.kind === 'saved' ? a.metadata.reference.id : ''}`).join(',')}`;
           let held = files.current.get(item.id);
           if (held?.text !== item.text || held.file.name !== item.path) {
             held = {
@@ -238,6 +237,7 @@ export const ReviewCodeView = forwardRef<ReviewHandle, ReviewProps>(function Rev
             };
             files.current.set(item.id, held);
           }
+          const signature = `${held.file.cacheKey}|${annotations.map((a) => `${a.lineNumber}${a.metadata.kind === 'saved' ? a.metadata.reference.id : ''}`).join(',')}`;
           return {
             id: item.id,
             type: 'file',

@@ -9,6 +9,7 @@ import type {
   DiffComparison,
   FileChange,
   FileContent,
+  OpenSessionResult,
   PrThread,
   SessionMeta,
 } from '../src/shared/protocol';
@@ -65,6 +66,7 @@ vi.mock('../src/renderer/src/components/common/ReviewCodeView', async () => {
               {renderPrefix?.(item)}
               <span>{item.path}</span>
               {renderMetadata?.(item)}
+              {item.kind === 'file' && <pre data-testid={`file:${item.path}`}>{item.text}</pre>}
               {item.kind === 'diff' && item.ready && !item.collapsed && (
                 <pre data-testid={`code:${item.path}`}>
                   {item.before} → {item.after}
@@ -98,11 +100,12 @@ vi.mock('../src/renderer/src/components/workspace/PathTree', () => ({
 const { Main } = await import('../src/renderer/src/components/layout/Main');
 const { toolFromArgs } = await import('../src/renderer/src/lib/tools');
 const { NewWorkspaceTabButton, Workspace } = await import('../src/renderer/src/components/workspace/Workspace');
-const { openWorkspaceTabs, readWorkspaceTab } = await import('../src/renderer/src/store/layout');
+const { DEFAULT_PANELS, openWorkspaceTabs, readWorkspaceTab, writePanels, writeWorkspaceTab } =
+  await import('../src/renderer/src/store/layout');
 const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip');
 const { emptySession } = await import('../src/renderer/src/store/transcript');
 const { getApp, setApp, updateSession, useApp } = await import('../src/renderer/src/store/app');
-const { diffTarget, handleHostEvent, openFileRef, openPlan, requestFind } =
+const { diffTarget, handleHostEvent, openFileRef, openPlan, openSession, requestFind } =
   await import('../src/renderer/src/store/actions');
 const { useShortcuts } = await import('../src/renderer/src/lib/use-shortcuts');
 
@@ -237,6 +240,105 @@ beforeEach(() => {
 });
 
 describe('Workspace tabs', () => {
+  it.each([false, true])('loads files from a restored Files tab (session already loaded: %s)', async (loaded) => {
+    const { meta } = getApp().sessions[id];
+    writePanels(id, { ...DEFAULT_PANELS, diff: true, files: true });
+    writeWorkspaceTab(id, 'files');
+    setApp((state) => {
+      state.sessions[id] = { ...emptySession(meta), loaded };
+      state.current = null;
+    });
+    const listing = deferred<string[]>();
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'sessions:open')
+        return {
+          meta,
+          messages: [],
+          queuedPeers: [],
+          isStreaming: false,
+          isCompacting: false,
+          hiddenMessages: 0,
+          handoffMessages: 0,
+          pending: [],
+          model: null,
+          thinking: null,
+          levels: [],
+          stats: null,
+        } satisfies OpenSessionResult;
+      if (channel === 'sessions:commands') return [];
+      if (channel === 'work:resolveCode' || channel === 'sessions:state') return null;
+      if (channel === 'sessions:files') return listing.promise;
+      return host(channel, ...args);
+    });
+    await act(() => openSession(id));
+    render(<MountedPanel />);
+    const files = within(screen.getByRole('tabpanel', { name: 'Files' }));
+    expect(files.getByText('Loading files…')).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith('sessions:files', id);
+    await act(async () => listing.resolve(['src/app.ts']));
+    expect(files.queryByText('Loading files…')).toBeNull();
+    expect(files.getByRole('button', { name: 'src/app.ts' })).toBeTruthy();
+    await act(() => openSession(id));
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'sessions:files')).toEqual([['sessions:files', id]]);
+  });
+
+  it.each(['edit', 'bash'])('refreshes open Files and Changes after a session %s tool finishes', async (toolName) => {
+    const path = 'src/app.ts';
+    let text = 'first';
+    let paths = [path];
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'sessions:files') return paths;
+      if (channel === 'sessions:readFile') return text;
+      if (channel === 'sessions:changeContent') return { before: 'start', after: text, binary: false };
+      return host(channel, ...args);
+    });
+    updateSession(id, (s) => void (s.running = true));
+    render(<MountedPanel />);
+    expect((await screen.findByTestId(`code:${path}`)).textContent).toBe('start → first');
+    await act(() => openFileRef(path, 7, undefined, true));
+    const filesTab = screen.getByRole('tabpanel', { name: 'Files' });
+    expect(within(filesTab).getByTestId(`file:${path}`).textContent).toBe('first');
+
+    text = 'later'; // Same number of bytes and lines, a different revision.
+    paths = [path, 'src/new.ts'];
+    branch = { ...branch, files: [{ ...change(path), rev: 'next-revision' }, change('src/new.ts', 'A')] };
+    act(() =>
+      handleHostEvent({
+        type: 'pi',
+        sessionId: id,
+        event: { type: 'tool_execution_end', toolCallId: 'tool', toolName, isError: toolName === 'bash' },
+      }),
+    );
+    await waitFor(() => expect(within(filesTab).getByTestId(`file:${path}`).textContent).toBe('later'));
+    expect(within(filesTab).getByRole('button', { name: 'src/new.ts' })).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId(`code:${path}`).textContent).toBe('start → later'));
+    expect(getApp().sessions[id]).toMatchObject({
+      running: true,
+      activeTab: 'files',
+      fileDetail: { path, line: 7 },
+      fileTabs: [{ path, pinned: true }],
+    });
+  });
+
+  it('does not replace a newly opened file when an older preview refresh finishes', async () => {
+    render(<MountedPanel />);
+    await act(() => openFileRef('src/app.ts'));
+    const stale = deferred<string>();
+    invoke.mockImplementation((channel, ...args) => {
+      if (channel === 'sessions:readFile')
+        return args[1] === 'src/app.ts' ? stale.promise : Promise.resolve('new file');
+      return host(channel, ...args);
+    });
+    invoke.mockClear();
+    await panelOption('Refresh');
+    expect(invoke).toHaveBeenCalledWith('sessions:readFile', id, 'src/app.ts');
+    await act(() => openFileRef('src/other.ts'));
+    await act(async () => stale.resolve('old file, updated'));
+    const filesTab = within(screen.getByRole('tabpanel', { name: 'Files' }));
+    expect(filesTab.queryByTestId('file:src/app.ts')).toBeNull();
+    expect(filesTab.getByTestId('file:src/other.ts').textContent).toBe('new file');
+  });
+
   it('shows live session, branch and PR information and routes changes to the existing Diff tab', async () => {
     invoke.mockImplementation((channel, ...args) => {
       if (channel === 'sessions:sideList') return Promise.resolve([]);
