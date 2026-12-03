@@ -1,3 +1,4 @@
+import { desktopActivityDetails, desktopActivitySpec } from '@shared/desktop-activity';
 import type { AgentMessage, ContentBlock, ScriptToolResult } from '@shared/protocol';
 import type { SessionManager } from '@earendil-works/pi-coding-agent';
 
@@ -15,7 +16,11 @@ export function scriptToolResult(
 ): ScriptToolResult {
   const { toolCallId, toolName, result, isError } = event;
   const displayArgs: Record<string, string | number> = {};
-  for (const key of ['path', 'file_path', 'offset', 'limit', 'command', 'workdir', 'pattern', 'glob', 'query']) {
+  const activity = desktopActivitySpec(toolName);
+  const fields = activity
+    ? [...(activity.actions ? ['action'] : []), ...(activity.subject ?? [])]
+    : ['path', 'file_path', 'offset', 'limit', 'command', 'workdir', 'pattern', 'glob', 'query'];
+  for (const key of fields) {
     const value = args[key];
     if (typeof value === 'string') displayArgs[key] = value.slice(0, TEXT_LIMIT);
     else if (typeof value === 'number') displayArgs[key] = value;
@@ -44,7 +49,7 @@ export function scriptToolResult(
     }
   }
 
-  const details: Record<string, unknown> = {};
+  const details: Record<string, unknown> = { ...desktopActivityDetails(toolName, result?.details) };
   if (toolName === 'edit') {
     const { diff, firstChangedLine } = result?.details ?? {};
     if (typeof diff === 'string' && diff.length <= TEXT_LIMIT) details.diff = diff;

@@ -15,11 +15,12 @@ import type {
   UiRequest,
 } from '@shared/protocol';
 import { decodePeerMessage, peerMessageBody, queuedPeerMessages, SEND_MESSAGE_TOOL } from '@shared/peer-message';
-import { TASK_NOTIFICATION_TYPE, taskNotificationText } from '@shared/task-message';
+import { TASK_NOTIFICATION_TYPE, taskNotification, taskNotificationText } from '@shared/task-message';
 import { TODO_ENTRY_TYPE, TODO_STATUSES } from '@shared/todo-message';
 import { decodePrEvent } from '@shared/pr-event';
 import { typedText } from '@shared/skill-message';
 import { CODEMODE_TOOL, hasScriptToolRow } from '@shared/script-tools';
+import { desktopActivityDetails } from '@shared/desktop-activity';
 import * as previews from '@shared/tool-previews';
 import { fmtDur, fmtTok, relPath } from '@/lib/format';
 import { t } from '@/lib/i18n';
@@ -410,6 +411,7 @@ export function toolEnd(
   const t = found.tool;
   const blocked = !!ev.isError && /denied|Plan mode|blocked|not approved|no UI|nobody answered/i.test(text);
   t.status = blocked ? 'denied' : ev.isError ? 'err' : 'done';
+  if (!ev.isError) t.activityDetails = desktopActivityDetails(t.name, ev.result?.details);
   if (t.kind === 'read' || t.kind === 'edit' || t.kind === 'write') {
     const preview =
       t.kind === 'read'
@@ -994,7 +996,12 @@ function appendCustomMessage(s: SessionView, m: AgentMessage, view: ViewMode) {
 /** A handoff shows a single line; its full text is for the model, not the reader. */
 function customItem(m: AgentMessage): Item | null {
   if (m.customType === TASK_NOTIFICATION_TYPE)
-    return { kind: 'taskEvent', key: newKey(), text: taskNotificationText(textOf(m.content)) };
+    return {
+      kind: 'taskEvent',
+      key: newKey(),
+      text: taskNotificationText(textOf(m.content)),
+      task: taskNotification(m.details),
+    };
   if (!m.display) return null;
   if (m.customType !== HANDOFF_CUSTOM_TYPE) return { kind: 'note', key: newKey(), text: textOf(m.content) };
   const d = (m.details ?? {}) as Partial<HandoffDetails>;

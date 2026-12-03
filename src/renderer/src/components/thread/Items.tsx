@@ -11,6 +11,7 @@ import {
   CircleAlertIcon,
   CodeIcon,
   FilePenIcon,
+  FileBoxIcon,
   FilePlus2Icon,
   FileTextIcon,
   FolderIcon,
@@ -32,6 +33,12 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { PLAN_CHOICES } from '@shared/protocol';
+import {
+  ARTIFACT_MANAGE_TOOL,
+  ARTIFACT_SAVE_ACTION,
+  READ_SESSION_TOOL,
+  desktopActivitySpec,
+} from '@shared/desktop-activity';
 import type { MessageKey } from '@shared/i18n';
 import {
   BUILTIN_COMMAND_INFO,
@@ -83,6 +90,7 @@ import {
   groupSummary,
   isFileTool,
   skillOf,
+  toolActivity,
   toolLabel,
   toolScope,
   type NestedToolCall,
@@ -95,7 +103,6 @@ import {
   answerUi,
   dismissSuggested,
   doSuggestedHere,
-  fail,
   forkSession,
   openAgent,
   openContextReference,
@@ -408,13 +415,65 @@ export const PeerSendItem = memo(function PeerSendItem({ item }: { item: ItemOf<
   return <PeerMessageCard sessionId={item.sessionId} text={item.text} send={item} />;
 });
 
+const taskEventLabels = {
+  done: 'thread.taskDone',
+  err: 'thread.taskFailed',
+  stopped: 'thread.taskStopped',
+} as const satisfies Record<NonNullable<ItemOf<'taskEvent'>['task']>['state'], MessageKey>;
+
 export const TaskEventItem = memo(function TaskEventItem({ item }: { item: ItemOf<'taskEvent'> }) {
+  if (!item.task) return <TaskNotificationPreview text={item.text} />;
+  const { state, title } = item.task;
+  return <TaskActivity state={state} title={title} text={item.text} />;
+});
+
+function TaskActivity({ state, title, text }: NonNullable<ItemOf<'taskEvent'>['task']> & { text: string }) {
+  const t = useT();
+  const label = t(taskEventLabels[state], { title });
+  const Icon = state === 'done' ? CheckIcon : state === 'err' ? CircleAlertIcon : MinusCircleIcon;
+  return (
+    <Trace>
+      <TraceCollapsible>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <TraceLine status={state === 'err' ? 'error' : undefined} className="min-w-0 basis-auto">
+            <TraceIcon className={state === 'done' ? 'text-success' : undefined}>
+              <Icon />
+            </TraceIcon>
+            <TraceTitle className="wrap-anywhere whitespace-normal">{label}</TraceTitle>
+          </TraceLine>
+          {text && (
+            <CollapsibleTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="text-muted-foreground"
+                aria-label={t('tool.detailsFor', { label })}
+              >
+                {t('tool.details')}
+              </Button>
+            </CollapsibleTrigger>
+          )}
+        </div>
+        {text && (
+          <TraceCollapsibleContent>
+            <div className="overflow-hidden rounded-lg border bg-code">
+              <ToolOutput text={text} />
+            </div>
+          </TraceCollapsibleContent>
+        )}
+      </TraceCollapsible>
+    </Trace>
+  );
+}
+
+function TaskNotificationPreview({ text }: { text: string }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [clipped, setClipped] = useState(false);
   const previewRef = useRef<HTMLDivElement>(null);
-  const preview = item.text.split('\n', 2).join('\n');
-  const hasMoreLines = preview !== item.text;
+  const preview = text.split('\n', 2).join('\n');
+  const hasMoreLines = preview !== text;
 
   // Even a single log line can wrap beyond the preview in a narrow transcript.
   useLayoutEffect(() => {
@@ -452,14 +511,14 @@ export const TaskEventItem = memo(function TaskEventItem({ item }: { item: ItemO
               data-selectable
               className="mt-1.5 rounded-lg bg-muted/40 px-2.5 py-2 text-xs break-words whitespace-pre-wrap"
             >
-              {item.text}
+              {text}
             </div>
           </CollapsibleContent>
         </>
       )}
     </Collapsible>
   );
-});
+}
 
 // ------------------------------------------------------------ PR events
 
@@ -939,11 +998,11 @@ export function TodoList({
 
 // ------------------------------------------------------------ tool groups
 
-function toggleGroup(sid: string, key: string) {
+function setToolGroupOpen(sid: string, key: string, open: boolean) {
   updateSession(sid, (v) => {
     const g = findByKey(v, key);
     if (g?.kind !== 'group') return;
-    g.open = !g.open;
+    g.open = open;
     g.userToggled = true;
   });
 }
@@ -970,29 +1029,79 @@ const Stat = ({ add, del }: { add?: number; del?: number }) => (
 /** What a read tool returned for an image file, so the viewer can show files outside the session too. */
 const readImageSrc = (tool: ToolState) => (tool.preview?.type === 'image' ? tool.preview.images[0]?.src : undefined);
 
-/** Tool name and action of the call that saves an artifact; its result names the id in parentheses. */
-const ARTIFACT_TOOL = 'artifact_manage';
-const ARTIFACT_SAVE = 'save';
-const ARTIFACT_RESULT_ID = /\(([a-z0-9][a-z0-9-]{0,63})\) as version \d+/;
-
-function ArtifactPreviewButton({ sid, tool }: { sid: string; tool: ToolState }) {
+function DesktopActivityRow({
+  sid,
+  tool,
+  activity,
+}: {
+  sid: string;
+  tool: ToolState;
+  activity: NonNullable<ReturnType<typeof toolActivity>>;
+}) {
   const t = useT();
-  const id = ARTIFACT_RESULT_ID.exec(tool.output ?? '')?.[1];
-  if (!id) return null;
+  const status =
+    tool.status === 'running'
+      ? 'running'
+      : tool.status === 'err'
+        ? 'error'
+        : tool.status === 'denied'
+          ? 'pending'
+          : undefined;
+  const artifact =
+    tool.name === ARTIFACT_MANAGE_TOOL && tool.args.action === ARTIFACT_SAVE_ACTION && tool.status === 'done'
+      ? tool.activityDetails?.artifact
+      : undefined;
+  const Icon =
+    tool.name === ARTIFACT_MANAGE_TOOL
+      ? FileBoxIcon
+      : tool.name === READ_SESSION_TOOL
+        ? MessagesSquareIcon
+        : WrenchIcon;
   return (
-    <button
-      className="w-full border-t px-3 py-1 text-left text-xs text-primary hover:bg-accent"
-      onClick={() =>
-        void call('artifacts:list')
-          .then((items) => {
-            const artifact = items.find((item) => item.id === id);
-            openWorkspaceArtifact(sid, id, artifact?.title ?? id);
-          })
-          .catch(fail)
-      }
-    >
-      {t('tool.preview')}
-    </button>
+    <TraceCollapsible open={tool.open} onOpenChange={() => toggleTool(sid, tool.id)}>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <TraceLine status={status} className="min-w-0 flex-1 basis-40">
+          <TraceIcon>
+            <Icon />
+          </TraceIcon>
+          <TraceTitle className={cn('wrap-anywhere whitespace-normal', !activity.status && 'text-foreground/90')}>
+            {activity.status
+              ? t('tool.activityFailed', { activity: activity.description, status: activity.status })
+              : activity.description}
+          </TraceTitle>
+        </TraceLine>
+        {artifact && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="shrink-0 text-xs text-primary"
+            onClick={() => openWorkspaceArtifact(sid, artifact.id, artifact.title)}
+          >
+            {t('tool.preview')}
+          </Button>
+        )}
+        <CollapsibleTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="shrink-0 text-xs text-muted-foreground"
+            aria-label={t('tool.detailsFor', { label: activity.description })}
+          >
+            {t('tool.details')}
+          </Button>
+        </CollapsibleTrigger>
+      </div>
+      <TraceCollapsibleContent>
+        <div className="overflow-hidden rounded-lg border bg-code">
+          <div className="border-b px-3 py-1.5 font-mono text-xs wrap-anywhere" data-selectable>
+            {tool.name}
+          </div>
+          <ToolDetail sid={sid} tool={tool} />
+        </div>
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
   );
 }
 
@@ -1090,10 +1199,10 @@ function CodemodeDetail({ tool, rowIds }: { tool: ToolState; rowIds?: Set<string
 }
 
 /** "Ran" + "npm test": the verb stays muted, the subject is brighter (like Pi Desktop Code's tool list). */
-function splitLabel(tool: ToolState): [string, string] {
+function splitLabel(tool: ToolState, rowIds?: ReadonlySet<string>): [string, string] {
   if (tool.kind === 'agent') return [tr(tool.status === 'running' ? 'tool.runningAgent' : 'tool.ranAgent'), tool.desc];
   if (bareName(tool.name) === CODEMODE_TOOL) {
-    const what = codemodeSubject(tool);
+    const what = codemodeSubject(tool, rowIds);
     return [tr(tool.status === 'running' ? 'toolLabel.scripting' : 'toolLabel.scripted'), what];
   }
   if (tool.kind === 'other') return [toolLabel(tool), ''];
@@ -1139,8 +1248,10 @@ const ToolRow = memo(function ToolRow({ sid, tool, rowIds }: { sid: string; tool
   const running = tool.status === 'running';
   const err = tool.status === 'err',
     denied = tool.status === 'denied';
+  const activity = toolActivity(tool, t);
+  if (activity) return <DesktopActivityRow sid={sid} tool={tool} activity={activity} />;
   const status = running ? 'running' : err ? 'error' : denied ? 'pending' : undefined;
-  const [verb, subject] = splitLabel(tool);
+  const [verb, subject] = splitLabel(tool, rowIds);
   const scope = toolScope(tool);
   const wallTime =
     bareName(tool.name) === CODEMODE_TOOL && tool.output ? splitScriptHeader(tool.output)?.secs : undefined;
@@ -1176,7 +1287,7 @@ const ToolRow = memo(function ToolRow({ sid, tool, rowIds }: { sid: string; tool
         role="button"
         tabIndex={0}
         aria-expanded={expandable ? tool.open : undefined}
-        title={toolLabel(tool)}
+        title={toolLabel(tool, t, rowIds)}
         onClick={toggle}
         onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggle())}
       >
@@ -1244,9 +1355,6 @@ const ToolRow = memo(function ToolRow({ sid, tool, rowIds }: { sid: string; tool
         <TraceCollapsibleContent>
           <div className="overflow-hidden rounded-lg border bg-code">
             <ToolDetail sid={sid} tool={tool} rowIds={rowIds} />
-            {bareName(tool.name) === ARTIFACT_TOOL && tool.args?.action === ARTIFACT_SAVE && tool.status === 'done' && (
-              <ArtifactPreviewButton sid={sid} tool={tool} />
-            )}
             {isFileTool(tool) && tool.status === 'done' && tool.kind !== 'read' && (
               <button
                 className="w-full border-t px-3 py-1 text-left text-xs text-primary hover:bg-accent"
@@ -1411,7 +1519,8 @@ export const GroupItem = memo(function GroupItem({
     scriptRows.set(tool.parentToolCallId, ids);
   }
   const { add, del } = groupStats(item.tools);
-  const label = running ? `${toolLabel(running)}…` : groupSummary(item.tools);
+  const label = running ? `${toolLabel(running, t, scriptRows.get(running.id))}…` : groupSummary(item.tools);
+  const toolsOpen = item.open || (!item.userToggled && item.tools.some((tool) => desktopActivitySpec(tool.name)));
   return (
     <Trace>
       {thoughts.length > 0 && (
@@ -1437,10 +1546,10 @@ export const GroupItem = memo(function GroupItem({
       )}
       {item.tools.length > 0 && (
         <TraceCollapsible
-          open={item.open}
+          open={toolsOpen}
           onOpenChange={(open) => {
             if (!open) setShowAllTools(false);
-            toggleGroup(sid, item.key);
+            setToolGroupOpen(sid, item.key, open);
           }}
         >
           <TraceCollapsibleTrigger title={label}>

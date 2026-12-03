@@ -26,11 +26,12 @@ import {
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import { BrowserTaskCommand } from '@shared/browser-task';
+import { READ_SESSION_TOOL, RENAME_SESSION_TOOL } from '@shared/desktop-activity';
 import { SEND_MESSAGE_TOOL } from '@shared/peer-message';
 import { TODO_ENTRY_TYPE, TODO_STATUSES, TODO_TOOL } from '@shared/todo-message';
 import { requestText } from './naming';
 import type { PeerSession } from './session-peers';
-import { TASK_NOTIFICATION_TYPE } from '@shared/task-message';
+import { TASK_NOTIFICATION_TYPE, type TaskNotification } from '@shared/task-message';
 import { StringEnum } from './tool-schema';
 import { Type, type Static } from 'typebox';
 import { AGENT_TYPES, DEFAULT_AGENT, type AgentType } from './agents';
@@ -141,7 +142,7 @@ export interface KitHost {
   peers?: {
     list(scope: SessionScope, query: string): PeerSession[];
     hints?(task: string): string | undefined;
-    read(id: string, limit: number): { role: string; text: string }[];
+    read(id: string, limit: number): { title: string; lines: { role: string; text: string }[] };
     send(id: string, text: string): Promise<'delivered' | 'queued'>;
   };
   /** This session's own earlier transcript, tool traffic included; omit it (subagents) to leave the search tool out. */
@@ -903,7 +904,7 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
     const rename = host.rename;
     if (rename) {
       pi.registerTool({
-        name: 'pidesk_rename_session',
+        name: RENAME_SESSION_TOOL,
         label: 'Rename session',
         description:
           'Change the name of this session, shown in the session list. Use it when the user asks for a different name, ' +
@@ -1163,7 +1164,7 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
         },
       });
       pi.registerTool({
-        name: 'pidesk_read_session',
+        name: READ_SESSION_TOOL,
         label: 'Read session',
         description:
           'Read the most recent messages of another Pi Desktop session (any project, Work or Code), to see what it did or decided.',
@@ -1173,11 +1174,11 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
         }),
         annotations: { readOnlyHint: true },
         async execute(_id, params) {
-          const lines = peers.read(params.session_id, params.limit ?? 10);
+          const { title, lines } = peers.read(params.session_id, params.limit ?? 10);
           const text = lines.length
             ? lines.map((l) => `${l.role === 'user' ? 'User' : 'Assistant'}: ${l.text}`).join('\n\n')
             : 'That session has no messages yet.';
-          return { content: [{ type: 'text', text }], details: { session: params.session_id } };
+          return { content: [{ type: 'text', text }], details: { session: params.session_id, title } };
         },
       });
       pi.registerTool({
@@ -1213,15 +1214,15 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
 
     // ---------------------------------------------------------------- background tasks
     /** Record the result even when it shouldn't wake the session. */
-    const notify = (id: string, title: string, state: TaskUpdate['state'], body: string, resume: boolean) => {
-      const resumesAgent = resume && state !== 'stopped';
+    const notify = (id: string, task: TaskNotification, summary: string, body: string, resume: boolean) => {
+      const resumesAgent = resume && task.state !== 'stopped';
       try {
         pi.sendMessage(
           {
             customType: TASK_NOTIFICATION_TYPE,
-            details: { resumesAgent },
+            details: { ...task, resumesAgent },
             display: true,
-            content: `<task-notification id="${id}" status="${state}">\n${title}\n${body}\n</task-notification>`,
+            content: `<task-notification id="${id}" status="${task.state}">\n${summary}\n${body}\n</task-notification>`,
           },
           { triggerTurn: resumesAgent, deliverAs: 'followUp' },
         );
@@ -1301,7 +1302,13 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
                   summary: subagentSummary(stats),
                   text: report,
                 });
-                notify(id, `Background task "${params.description}" finished.`, state, clip(report, 20000), resume);
+                notify(
+                  id,
+                  { title: params.description, state },
+                  `Background task "${params.description}" finished.`,
+                  clip(report, 20000),
+                  resume,
+                );
               },
               (err: Error) => {
                 const stopped = /stopped this subagent/.test(err.message);
@@ -1319,8 +1326,8 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
                 });
                 notify(
                   id,
+                  { title: params.description, state },
                   `Background task "${params.description}" ${stopped ? 'was stopped by the user' : 'failed'}.`,
-                  state,
                   err.message,
                   resume,
                 );
@@ -1484,23 +1491,23 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
           .then(
             ({ exitCode }) => {
               task.exitCode = exitCode;
-              task.state = task.stop.signal.aborted ? 'stopped' : exitCode === 0 ? 'done' : 'err';
+              return (task.state = task.stop.signal.aborted ? 'stopped' : exitCode === 0 ? 'done' : 'err');
             },
             (err: Error) => {
               task.output += `\n${err.message}`;
-              task.state = task.stop.signal.aborted ? 'stopped' : 'err';
+              return (task.state = task.stop.signal.aborted ? 'stopped' : 'err');
             },
           )
-          .then(() => {
+          .then((state) => {
             untrack?.();
             if (timer) clearTimeout(timer);
             push();
             const how =
-              task.state === 'stopped' ? 'was stopped by the user' : `exited with code ${task.exitCode ?? 'unknown'}`;
+              state === 'stopped' ? 'was stopped by the user' : `exited with code ${task.exitCode ?? 'unknown'}`;
             notify(
               id,
+              { title, state },
               `Background command "${title}" ${how}.`,
-              task.state,
               `${BACKGROUND_SHELL_GUIDANCE}\n\nLast output:\n${task.output.slice(-4000) || '(no output)'}`,
               resume,
             );

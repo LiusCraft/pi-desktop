@@ -1,5 +1,6 @@
 import type { SubagentProgress } from '@shared/protocol';
 import type { ToolPreview } from '@shared/tool-previews';
+import { desktopActivitySpec, type DesktopActivityDetails } from '@shared/desktop-activity';
 import { fname } from './format';
 import { t } from './i18n';
 
@@ -64,6 +65,7 @@ export interface ToolState {
   count?: number;
   /** Read / edit / write result normalised for display. */
   preview?: ToolPreview;
+  activityDetails?: DesktopActivityDetails;
   /** Text output for bash and generic tools. */
   output?: string;
   add?: number;
@@ -121,7 +123,7 @@ export function toolFromArgs(id: string, toolName: string, args: Record<string, 
 const COMMENT_LINE = /^\s*(?:\/\/+|\/\*+|\*)\s*(.+?)\s*(?:\*\/)?\s*$/;
 
 /** What a codemode script does: its first comment line, else the tools it called ("read, grep ×2"). */
-export function codemodeSubject(tool: ToolState): string {
+export function codemodeSubject(tool: ToolState, rowIds?: ReadonlySet<string>): string {
   const code = typeof tool.args?.code === 'string' ? tool.args.code : '';
   for (const line of code.split('\n')) {
     if (!line.trim()) continue;
@@ -130,7 +132,11 @@ export function codemodeSubject(tool: ToolState): string {
     break;
   }
   const counts = new Map<string, number>();
-  for (const c of tool.calls ?? []) counts.set(c.name, (counts.get(c.name) ?? 0) + 1);
+  for (const c of tool.calls ?? []) {
+    // These calls already have their own descriptive rows next to the script.
+    if (c.id && rowIds?.has(c.id) && desktopActivitySpec(c.name)) continue;
+    counts.set(c.name, (counts.get(c.name) ?? 0) + 1);
+  }
   return [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)).join(', ');
 }
 
@@ -140,12 +146,35 @@ export function skillOf(tool: ToolState): string | undefined {
   return tool.kind === 'read' ? /(?:^|[\\/])([^\\/]+)[\\/]SKILL\.md$/i.exec(tool.path ?? '')?.[1] : undefined;
 }
 
-export function toolLabel(tool: ToolState) {
+export function toolActivity(tool: ToolState, translate = t) {
+  const spec = desktopActivitySpec(tool.name);
+  if (!spec) return;
+  const action = tool.args.action;
+  const activity =
+    typeof action === 'string' && spec.actions && Object.hasOwn(spec.actions, action)
+      ? spec.actions[action]!
+      : spec.activity;
+  const verb = translate(`activity.${activity}.${tool.status === 'done' ? 'done' : 'running'}`);
+  const subject =
+    tool.activityDetails?.artifact?.title ||
+    tool.activityDetails?.title ||
+    spec.subject
+      ?.map((field) => tool.args[field])
+      .find((value): value is string => typeof value === 'string' && !!value.trim());
+  const status =
+    tool.status === 'err' ? translate('tool.failed') : tool.status === 'denied' ? translate('tool.blocked') : '';
+  const description = subject ? translate('tool.activitySubject', { verb, subject }) : verb;
+  return { description, status };
+}
+
+export function toolLabel(tool: ToolState, translate = t, rowIds?: ReadonlySet<string>) {
+  const activity = toolActivity(tool, translate);
+  if (activity) return activity.description;
   const run = tool.status === 'running';
   const skill = skillOf(tool);
   if (skill) return `${t(run ? 'toolLabel.skillLoading' : 'toolLabel.skillLoaded')} ${skill}`;
   if (bareName(tool.name) === CODEMODE_TOOL) {
-    const what = codemodeSubject(tool);
+    const what = codemodeSubject(tool, rowIds);
     return t(run ? 'toolLabel.scripting' : 'toolLabel.scripted') + (what ? `: ${what}` : '');
   }
   switch (tool.kind) {

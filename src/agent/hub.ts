@@ -1100,7 +1100,7 @@ export class SessionHub {
           const { title, description } = hub.meta(live.id);
           return formatPeerHints(`${task} ${title} ${description ?? ''}`, hub.peerList(live.id));
         },
-        read: (id, limit) => this.peerRead(live.id, id, limit),
+        read: (id, limit) => ({ lines: this.peerRead(live.id, id, limit), title: this.meta(id).title }),
         send: (id, text) => this.peerSend(live.id, id, text),
       },
       history: {
