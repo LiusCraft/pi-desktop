@@ -650,14 +650,27 @@ function registerArtifacts(pi: ExtensionAPI, host: ArtifactHost) {
 
 const size = (value: string | undefined, max: number) => `${value?.length ?? 0}/${max} characters`;
 
-function describeProject(p: WorkProject) {
+function chatProjectDetails({
+  path,
+  name,
+  addedAt,
+  description,
+  instructions,
+  links,
+  codeFolders,
+  chatMemory,
+}: WorkProject) {
+  return { path, name, addedAt, description, instructions, links, codeFolders, chatMemory };
+}
+
+function describeProject(p: ReturnType<typeof chatProjectDetails>) {
   const links = p.links ?? [];
   return [
     `Project "${p.name}" — ${p.path}`,
     `Description (${size(p.description, PROJECT_LIMITS.description)}): ${p.description?.trim() || '(empty)'}`,
     `Instructions (${size(p.instructions, PROJECT_LIMITS.instructions)}):\n${p.instructions?.trim() || '(empty)'}`,
     `Links (${links.length}/${PROJECT_LIMITS.links}):\n${links.length ? links.map((l) => `- ${l.title ? `${l.title}: ` : ''}${l.url}`).join('\n') : '(none)'}`,
-    `Memory (${size(p.memory, PROJECT_LIMITS.memory)}; use pidesk_remember to change it):\n${p.memory?.trim() || '(empty)'}`,
+    `Chat memory (${size(p.chatMemory, PROJECT_LIMITS.memory)}; use pidesk_remember to change it):\n${p.chatMemory?.trim() || '(empty)'}`,
   ].join('\n\n');
 }
 
@@ -669,7 +682,7 @@ function registerProject(pi: ExtensionAPI, host: ProjectHost) {
       'Read or change the Work project this session runs in: the name, description, instructions (standing context every task in the project starts with) and reference links ' +
       'that the Projects page edits. show returns all of them; update changes only the fields you pass, "" clears the description or instructions, and links replaces the whole list ([] clears it). ' +
       `Limits: name ${PROJECT_LIMITS.name}, description ${PROJECT_LIMITS.description}, instructions ${PROJECT_LIMITS.instructions} characters, at most ${PROJECT_LIMITS.links} http(s) links. ` +
-      "The memory is the model's own notes and is changed with pidesk_remember, not here. This cannot add, move or remove projects.",
+      'Shows only Chat memory, which is changed with pidesk_remember. This cannot add, move or remove projects.',
     promptSnippet: 'Read or edit the current Work project (name, description, instructions, links)',
     parameters: Type.Object({
       action: StringEnum(['show', 'update'] as const),
@@ -700,7 +713,7 @@ function registerProject(pi: ExtensionAPI, host: ProjectHost) {
     }),
     async execute(_id, p) {
       if (p.action === 'show') {
-        const project = host.get();
+        const project = chatProjectDetails(host.get());
         return text(describeProject(project), { project });
       }
       const patch: ProjectEdit = {};
@@ -708,7 +721,7 @@ function registerProject(pi: ExtensionAPI, host: ProjectHost) {
       if (p.description !== undefined) patch.description = p.description;
       if (p.instructions !== undefined) patch.instructions = p.instructions;
       if (p.links !== undefined) patch.links = p.links.map((l) => ({ title: l.title ?? '', url: l.url }));
-      const project = host.update(patch);
+      const project = chatProjectDetails(host.update(patch));
       const changed = Object.keys(patch);
       return text(`Updated ${changed.join(', ')} of project "${project.name}".\n\n${describeProject(project)}`, {
         project,

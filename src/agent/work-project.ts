@@ -1,13 +1,20 @@
 // What a Work project adds to every turn of its sessions: the user's instructions, links and the notes
 // the model keeps. Read fresh at the start of each turn, so an edit on the Projects page applies at once.
-import { PROJECT_LIMITS, type SessionKind, type WorkProject, type WorkProjectPatch } from '@shared/protocol';
+import { tr } from '@shared/i18n/runtime';
+import {
+  PROJECT_LIMITS,
+  PROJECT_MEMORY_FIELD,
+  type SessionKind,
+  type WorkProject,
+  type WorkProjectPatch,
+} from '@shared/protocol';
 import type { ProjectBook } from './remote/workspace';
 
 /** What the model may change on a project: the Projects page fields, minus the memory `pidesk_remember` owns. */
 export type ProjectEdit = Pick<WorkProjectPatch, 'name' | 'description' | 'instructions' | 'links'>;
 
 /** The system-prompt section for a project, or null when it holds nothing worth saying. */
-export function projectContext(p: WorkProject | undefined, kind: SessionKind = 'work'): string | null {
+export function projectContext(p: WorkProject | undefined, kind: SessionKind): string | null {
   if (!p) return null;
   const parts: string[] = [];
   if (p.description?.trim()) parts.push(`## About this project\n${p.description.trim()}`);
@@ -23,13 +30,8 @@ export function projectContext(p: WorkProject | undefined, kind: SessionKind = '
     );
   }
   parts.push(
-    `## Project memory\n${p.memory?.trim() || '(empty)'}\n\n` +
-      'The instructions, links and memory above are authoritative: use the paths, documents and addresses they name directly, and only search the computer for something they do not cover. ' +
-      "Use `pidesk_remember` to save what a later task in this project should know: decisions made, the user's preferences, where things live, what is still open. " +
-      (kind === 'code'
-        ? 'Proactively save confirmed architecture decisions, non-obvious constraints and their rationale, not a transcript or routine progress. '
-        : '') +
-      'Keep notes short and factual; do not store secrets or things that are obvious from the files.',
+    `## Project memory\n${p[PROJECT_MEMORY_FIELD[kind]]?.trim() || '(empty)'}\n\n` +
+      `${tr('ag.projectMemoryContext')}\n\n${tr('ag.projectMemoryPolicy')}`,
   );
   return `# Project: ${p.name}\n\n${parts.join('\n\n')}`;
 }
@@ -41,14 +43,16 @@ export function projectContext(p: WorkProject | undefined, kind: SessionKind = '
 export function remember(
   book: ProjectBook,
   dir: string,
+  kind: SessionKind,
   input: { note?: string; rewrite?: string },
   saved?: () => void,
 ): number {
+  const field = PROJECT_MEMORY_FIELD[kind];
   const current =
     book
       .workFolders()
       .find((p) => p.path === dir)
-      ?.memory?.trim() ?? '';
+      ?.[field]?.trim() ?? '';
   let next: string;
   if (input.rewrite !== undefined) next = input.rewrite.trim();
   else if (input.note?.trim())
@@ -59,7 +63,7 @@ export function remember(
       `Project memory is full (${PROJECT_LIMITS.memory} characters). Call pidesk_remember again with rewrite set to a shorter version that keeps what matters.`,
     );
   }
-  book.updateWorkFolder(dir, { memory: next });
+  book.updateWorkFolder(dir, { [field]: next });
   saved?.();
   return next.length;
 }

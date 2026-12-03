@@ -2372,8 +2372,10 @@ export async function updateWorkProject(path: string, patch: WorkProjectPatch) {
   try {
     const folders = await call('work:update', path, patch);
     setApp((st) => void (st.workFolders = folders));
+    return true;
   } catch (err) {
     fail(err);
+    return false;
   }
 }
 

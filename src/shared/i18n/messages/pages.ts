@@ -72,8 +72,8 @@ export const pages = defineMessages({
   },
   'projects.instructions': { en: 'Instructions', zh: '指令' },
   'projects.instructions.sub': {
-    en: 'Standing requirements every task in the project follows: tone, format, terminology, things not to do.',
-    zh: '项目里每个任务都会遵守的常驻要求：语气、格式、术语、不要做的事。',
+    en: 'Requirements shared by Chat and Code in this project.',
+    zh: '本项目中 Chat 和 Code 共同遵守的要求。',
   },
   'projects.instructionsPh': {
     en: 'For example:\n- Write reports in English, conclusion first, then evidence\n- Output data tables as CSV; never modify the original files',
@@ -81,8 +81,15 @@ export const pages = defineMessages({
   },
   'projects.memory': { en: 'Memory', zh: '记忆' },
   'projects.memory.sub': {
-    en: 'What the model learned in this project (noted with pidesk_remember); later tasks start with it. You can edit it directly too.',
-    zh: '模型在这个项目里学到的东西（用 pidesk_remember 记下），之后的任务一开始就带着。你也可以直接编辑。',
+    en: 'Chat and Code keep separate memories for lasting preferences and conventions, not plans or progress.',
+    zh: 'Chat 和 Code 分开记忆，只保存长期偏好和规范，不记方案或进度。',
+  },
+  'projects.memoryChat': { en: 'Chat memory', zh: 'Chat 记忆' },
+  'projects.memoryCode': { en: 'Code memory', zh: 'Code 记忆' },
+  'projects.memoryArchive': { en: 'Archived memory', zh: '旧记忆归档' },
+  'projects.memoryArchive.sub': {
+    en: 'Neither mode reads this archive. Copy anything you want to keep into the appropriate memory above.',
+    zh: '两个模式都不读取这份归档。需要保留的内容可复制到上方对应的记忆。',
   },
   'projects.memoryPh': {
     en: 'No memory yet. Ask the model to "remember …", or write it here.',

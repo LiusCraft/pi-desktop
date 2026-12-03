@@ -26,7 +26,8 @@ describe('work project book', () => {
     book.updateWorkFolder(dir, {
       description: 'Weekly report',
       instructions: 'Answer in Chinese',
-      memory: '- uses CSV',
+      chatMemory: '- use CSV',
+      codeMemory: '- prefer early returns',
     });
     const other = path.join(root, 'other');
     fs.mkdirSync(other);
@@ -37,7 +38,8 @@ describe('work project book', () => {
       path: dir,
       description: 'Weekly report',
       instructions: 'Answer in Chinese',
-      memory: '- uses CSV',
+      chatMemory: '- use CSV',
+      codeMemory: '- prefer early returns',
     });
     expect(second.path).toBe(other);
   });
@@ -119,9 +121,9 @@ describe('Code folder ownership', () => {
     expect(book.resolveCode(a)).toBe('ask');
     expect(book.workFolders()).toHaveLength(1);
     book.resolveCode(a, docs);
-    remember(book, docs, { note: 'Use UTC' });
+    remember(book, docs, 'work', { note: 'Use UTC' });
     book.resolveCode(b, docs);
-    expect(book.owner(b)).toMatchObject({ path: docs, codeFolders: [a, b], memory: '- Use UTC' });
+    expect(book.owner(b)).toMatchObject({ path: docs, codeFolders: [a, b], chatMemory: '- Use UTC' });
     expect(fs.existsSync(path.join(root, 'data', 'workspace'))).toBe(false);
     book.codePolicy('never');
     expect(book.resolveCode(a)).toBe('linked');
@@ -133,12 +135,12 @@ describe('Code folder ownership', () => {
   it('moves only the link on a rebind and never steals it after a stale picker returns', () => {
     const repo = make('repo');
     book.codePolicy('ask');
-    book.updateWorkFolder(dir, { codeFolders: [repo], memory: 'Original' });
+    book.updateWorkFolder(dir, { codeFolders: [repo], codeMemory: 'Original' });
     const next = book.addWorkFolder(make('new'));
     book.updateWorkFolder(next.path, { codeFolders: [repo] });
     book.resolveCode(repo, dir);
     expect(book.owner(repo)?.path).toBe(next.path);
-    expect(book.workFolders().find((p) => p.path === dir)).toMatchObject({ memory: 'Original', codeFolders: [] });
+    expect(book.workFolders().find((p) => p.path === dir)).toMatchObject({ codeMemory: 'Original', codeFolders: [] });
     const prompt = projectContext(book.owner(repo), 'code');
     expect(prompt).toContain('pidesk_remember');
     expect(prompt).not.toContain('do not do it here');
@@ -147,23 +149,31 @@ describe('Code folder ownership', () => {
 
 describe('project context', () => {
   it('is empty for no project, and always offers memory for a project', () => {
-    expect(projectContext(undefined)).toBeNull();
-    const text = projectContext(book.workFolders()[0])!;
+    expect(projectContext(undefined, 'work')).toBeNull();
+    const text = projectContext(book.workFolders()[0], 'work')!;
     expect(text).toContain('# Project: reports');
     expect(text).toContain('pidesk_remember');
     expect(text).not.toContain('Instructions from the user');
   });
 
+  it.each(['work', 'code'] as const)('applies the same memory boundary in %s sessions', (kind) => {
+    const prompt = projectContext(book.workFolders()[0], kind);
+    expect(prompt).toContain('Follow the user’s latest direction and project instructions over conflicting notes');
+    expect(prompt).toContain('Notes are not evidence that anything was implemented');
+    expect(prompt).toContain('Approval of one task or design does not make it a standing rule');
+    expect(prompt).toContain('Do not save implementation details, proposals (even approved ones), TODOs, progress');
+  });
+
   it('carries instructions, links and memory', () => {
     book.updateWorkFolder(dir, {
       instructions: 'Lead with the conclusion',
-      memory: '- client is Acme',
+      chatMemory: '- lead with a table',
       links: [{ title: 'Board', url: 'https://example.com/board' }],
     });
-    const text = projectContext(book.workFolders()[0])!;
+    const text = projectContext(book.workFolders()[0], 'work')!;
     expect(text).toContain('Lead with the conclusion');
     expect(text).toContain('- Board: https://example.com/board');
-    expect(text).toContain('- client is Acme');
+    expect(text).toContain('- lead with a table');
   });
 });
 
@@ -217,42 +227,71 @@ describe('editProject', () => {
 });
 
 describe('remember', () => {
-  it('appends notes one per line', () => {
-    remember(book, dir, { note: 'prefers tables' });
-    remember(book, dir, { note: 'deadline\nis Friday' });
-    expect(book.workFolders()[0].memory).toBe('- prefers tables\n- deadline is Friday');
+  it('isolates writes and rewrites by mode without modifying or injecting the archive', () => {
+    const store = new Store(path.join(root, 'data'));
+    const [project] = book.workFolders();
+    store.set('workFolders', [{ ...project, memory: 'Old mixed memory', instructions: 'Use plain language' }]);
+    remember(book, dir, 'work', { note: 'Prefer tables' });
+    remember(book, dir, 'code', { note: 'Prefer early returns' });
+    remember(book, dir, 'work', { rewrite: '- Lead with the conclusion' });
+
+    const [saved] = book.workFolders();
+    expect(saved).toMatchObject({
+      memory: 'Old mixed memory',
+      chatMemory: '- Lead with the conclusion',
+      codeMemory: '- Prefer early returns',
+    });
+    const chat = projectContext(saved, 'work');
+    const code = projectContext(saved, 'code');
+    expect(chat).toContain('Lead with the conclusion');
+    expect(chat).not.toContain('Prefer early returns');
+    expect(code).toContain('Prefer early returns');
+    expect(code).not.toContain('Lead with the conclusion');
+    for (const prompt of [chat, code]) {
+      expect(prompt).toContain('Use plain language');
+      expect(prompt).not.toContain('Old mixed memory');
+    }
   });
 
-  it('rewrites the whole text', () => {
-    remember(book, dir, { note: 'old' });
-    remember(book, dir, { rewrite: '- tidy' });
-    expect(book.workFolders()[0].memory).toBe('- tidy');
+  it('appends notes one per line', () => {
+    remember(book, dir, 'work', { note: 'prefers tables' });
+    remember(book, dir, 'work', { note: 'use UTC\nfor reports' });
+    expect(book.workFolders()[0].chatMemory).toBe('- prefers tables\n- use UTC for reports');
+  });
+
+  it('replaces a corrected preference, keeps other notes, and can clear the memory', () => {
+    remember(book, dir, 'work', { note: 'prefer tables' });
+    remember(book, dir, 'work', { note: 'use UTC for reports' });
+    remember(book, dir, 'work', { rewrite: '- lead with the conclusion\n- use UTC for reports' });
+    expect(book.workFolders()[0].chatMemory).toBe('- lead with the conclusion\n- use UTC for reports');
+    expect(remember(book, dir, 'work', { rewrite: '' })).toBe(0);
+    expect(projectContext(book.workFolders()[0], 'work')).not.toContain('use UTC for reports');
   });
 
   it('refuses a note that does not fit, and asks for a rewrite', () => {
-    book.updateWorkFolder(dir, { memory: 'x'.repeat(PROJECT_LIMITS.memory) });
-    expect(() => remember(book, dir, { note: 'one more' })).toThrow(/rewrite/);
-    expect(book.workFolders()[0].memory).toHaveLength(PROJECT_LIMITS.memory);
+    book.updateWorkFolder(dir, { chatMemory: 'x'.repeat(PROJECT_LIMITS.memory) });
+    expect(() => remember(book, dir, 'work', { note: 'one more' })).toThrow(/rewrite/);
+    expect(book.workFolders()[0].chatMemory).toHaveLength(PROJECT_LIMITS.memory);
   });
 
   it('needs something to save', () => {
-    expect(() => remember(book, dir, {})).toThrow(Error);
+    expect(() => remember(book, dir, 'work', {})).toThrow(Error);
   });
 
   it('notifies the host after the note is on disk, so the list it sends is current', () => {
     let seen = '(not called)';
-    remember(book, dir, { note: 'prefers tables' }, () => {
-      seen = book.workFolders()[0].memory ?? '';
+    remember(book, dir, 'work', { note: 'prefers tables' }, () => {
+      seen = book.workFolders()[0].chatMemory ?? '';
     });
     expect(seen).toBe('- prefers tables');
   });
 
   it('stays quiet when the note does not fit or nothing was given', () => {
-    book.updateWorkFolder(dir, { memory: 'x'.repeat(PROJECT_LIMITS.memory) });
+    book.updateWorkFolder(dir, { chatMemory: 'x'.repeat(PROJECT_LIMITS.memory) });
     let calls = 0;
     const saved = () => void (calls += 1);
-    expect(() => remember(book, dir, { note: 'one more' }, saved)).toThrow(/rewrite/);
-    expect(() => remember(book, dir, {}, saved)).toThrow(Error);
+    expect(() => remember(book, dir, 'work', { note: 'one more' }, saved)).toThrow(/rewrite/);
+    expect(() => remember(book, dir, 'work', {}, saved)).toThrow(Error);
     expect(calls).toBe(0);
   });
 });
