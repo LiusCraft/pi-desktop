@@ -83,6 +83,21 @@ describe('session traffic in the normal transcript', () => {
     },
   );
 
+  it.each(['live', 'history'])('describes the task result without showing its report until expanded (%s)', (mode) => {
+    const s = emptySession(meta);
+    const message = { ...event, details: { state: 'err', title: 'Build preview' } };
+    if (mode === 'live') applyPiEvent(s, { type: 'message_end', message }, 'normal');
+    else replay(s, [message], 'normal');
+
+    render(<Transcript s={s} />, { wrapper: TooltipProvider });
+    const label = 'Background task failed: Build preview';
+    expect(screen.getByText(label)).toBeTruthy();
+    expect(screen.queryByText(/Detailed log/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: `Details: ${label}`, expanded: false }));
+    expect(screen.getByText(/Detailed log/)).toBeTruthy();
+    expect(screen.queryByText(/<task-notification/)).toBeNull();
+  });
+
   it('shows only the latest replayed checklist outside the transcript', () => {
     const s = emptySession(meta);
     const toolName = TODO_TOOL;

@@ -11,6 +11,7 @@ import { AgentSession, ProjectTrustStore } from '@earendil-works/pi-coding-agent
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentTools } from '@earendil-works/pi-ai';
 import { applyPiEvent, emptySession, findTool, replay } from '../src/renderer/src/store/transcript';
 import { decodeUserContent } from '@shared/attachments';
+import { RENAME_SESSION_TOOL } from '@shared/desktop-activity';
 import { TODO_ENTRY_TYPE, TODO_TOOL, type Todo } from '@shared/todo-message';
 import {
   HOST_CHANNELS,
@@ -1154,6 +1155,7 @@ describe('code sessions', { timeout: 120_000 }, () => {
         if (!names.includes('read') || ${JSON.stringify(uiTools)}.some(n => names.includes(n))) throw Error('wrong callable tools');
         await Promise.allSettled([tools.${TODO_TOOL}({ todos: ${JSON.stringify(scripted)} }), tools.read({ path: 'check.txt' })]);
         await Promise.allSettled([tools.${TODO_TOOL}({ todos: [{ content: 'Invalid', status: 'unknown' }] })]);
+        await tools.${RENAME_SESSION_TOOL}({ title: 'Renamed from script' });
         throw Error('after successful update');`,
       }),
       fauxAssistantMessage('Done'),
@@ -1207,7 +1209,14 @@ describe('code sessions', { timeout: 120_000 }, () => {
       expect(s.items.filter((i) => i.kind === 'group').flatMap((i) => i.tools.map((tool) => tool.name))).toEqual([
         'codemode',
         'read',
+        RENAME_SESSION_TOOL,
       ]);
+      const rename = tools.find((event) => event.toolName === RENAME_SESSION_TOOL);
+      expect(rename?.parentToolCallId).toBe(scriptEnd.toolCallId);
+      expect(findTool(s, rename!.toolCallId)?.tool).toMatchObject({
+        status: 'done',
+        activityDetails: { title: 'Renamed from script' },
+      });
       expect(s.lastTodos).toEqual(scripted);
     }
     expect(reopened.messages.filter((m) => m.customType === TODO_ENTRY_TYPE).map((m) => m.details.todos)).toEqual([

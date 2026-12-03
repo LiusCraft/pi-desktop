@@ -7,6 +7,7 @@ import { git } from './git';
 import { tools } from './tools';
 import { workspace } from './workspace';
 import { thread } from './thread';
+import { desktopActivity } from './desktop-activity';
 import { pages } from './pages';
 import { scheduled } from './scheduled';
 import { customize } from './customize';
@@ -32,6 +33,7 @@ export const MESSAGES = {
   ...tools,
   ...workspace,
   ...thread,
+  ...desktopActivity,
   ...pages,
   ...scheduled,
   ...customize,

@@ -1,7 +1,21 @@
 // The first message of a session started from a suggested task. The model gets the prompt as an
 // ordinary user message in this wrapper; the transcript shows it as a task card.
 
+import type { TaskUpdate } from './protocol';
+
 export const TASK_NOTIFICATION_TYPE = 'pi-desktop-task-notification';
+
+export interface TaskNotification {
+  title: string;
+  state: Exclude<TaskUpdate['state'], 'running'>;
+}
+
+export function taskNotification(raw: unknown): TaskNotification | undefined {
+  if (!raw || typeof raw !== 'object' || !('title' in raw) || typeof raw.title !== 'string' || !('state' in raw))
+    return;
+  if (raw.state === 'done' || raw.state === 'err' || raw.state === 'stopped')
+    return { title: raw.title, state: raw.state };
+}
 
 export function taskNotificationText(content: string): string {
   // Keep the model's envelope out of the transcript, not the report inside it.

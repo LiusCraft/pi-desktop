@@ -108,7 +108,9 @@ describe('Background tasks', () => {
       resume_on_completion: true,
     });
     expect(kit.sendMessage).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ details: { resumesAgent: false } }),
+      expect.objectContaining({
+        details: expect.objectContaining({ title: 'Inspect docs', state: 'stopped', resumesAgent: false }),
+      }),
       { triggerTurn: false, deliverAs: 'followUp' },
     );
   });

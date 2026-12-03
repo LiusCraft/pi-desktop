@@ -135,7 +135,10 @@ describe('background task notifications', () => {
     // Nobody prompts: the exit notification has to start the next turn itself.
     await until(() => assistantTexts(session).includes('answer 3'));
     expect(custom).toHaveLength(1);
-    expect(custom[0].customType).toBe('pi-desktop-task-notification');
+    expect(custom[0]).toMatchObject({
+      customType: 'pi-desktop-task-notification',
+      details: { title: 'Slow command', state: 'done', resumesAgent: true },
+    });
     expect(custom[0].content).toMatch(/exited with code 0/);
     expect(custom[0].content).toMatch(/bg-done/);
     expect(tasks.at(-1)).toMatchObject({ state: 'done', shell: { exitCode: 0 } });

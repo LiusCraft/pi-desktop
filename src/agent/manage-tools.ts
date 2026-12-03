@@ -21,6 +21,7 @@ import {
 } from '@shared/schedule';
 import { PERMISSION_MODES, PROJECT_LIMITS } from '@shared/protocol';
 import { publishState, type ArtifactMeta } from '@shared/artifacts';
+import { ARTIFACT_ACTIONS, ARTIFACT_MANAGE_TOOL, ARTIFACT_SAVE_ACTION } from '@shared/desktop-activity';
 import { STORAGE_NOT_CONFIGURED } from '@shared/storage';
 import { BUILTIN_PETS, PET_GRID, PET_LIMITS, PET_PARTS, type PetDef } from '@shared/pets';
 import { SOUND_EVENTS, SOUND_LIMITS, SOUND_WAVES } from '@shared/sounds';
@@ -592,7 +593,7 @@ function registerArtifacts(pi: ExtensionAPI, host: ArtifactHost) {
   });
 
   pi.registerTool({
-    name: 'pidesk_artifact_manage',
+    name: ARTIFACT_MANAGE_TOOL,
     label: 'Manage artifact',
     description:
       'An artifact is a web page (or small site) shown to the user in a preview window and, once published, at a link anyone can open. ' +
@@ -603,7 +604,7 @@ function registerArtifacts(pi: ExtensionAPI, host: ArtifactHost) {
       'Saving does not need any setup, so save first and tell the user they can open it from the Artifacts page in the sidebar.',
     promptSnippet: 'Save web pages as artifacts the user can preview and publish',
     parameters: Type.Object({
-      action: StringEnum(['save', 'publish', 'unpublish', 'delete'] as const),
+      action: StringEnum(ARTIFACT_ACTIONS),
       id: Type.Optional(
         Type.String({ description: 'Artifact id; for save it updates that artifact instead of creating one' }),
       ),
@@ -617,7 +618,7 @@ function registerArtifacts(pi: ExtensionAPI, host: ArtifactHost) {
         return p.id;
       };
       switch (p.action) {
-        case 'save': {
+        case ARTIFACT_SAVE_ACTION: {
           if (!p.path) throw new Error('save needs path');
           const a = host.save({ id: p.id, title: p.title, source: p.path });
           const next = host.storageReady()

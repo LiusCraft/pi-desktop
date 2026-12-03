@@ -17,6 +17,7 @@ import type {
 import type { PeerMessage } from '@shared/peer-message';
 import type { PrEvent } from '@shared/pr-event';
 import type { Todo } from '@shared/todo-message';
+import type { TaskNotification } from '@shared/task-message';
 import type { ToolState } from '@/lib/tools';
 import type { DraftSubmission } from './drafts';
 
@@ -71,7 +72,7 @@ export type Item =
       error?: string;
       at: number;
     }
-  | { kind: 'taskEvent'; key: string; text: string }
+  | { kind: 'taskEvent'; key: string; text: string; task?: TaskNotification }
   | {
       kind: 'peerSend';
       key: string;
