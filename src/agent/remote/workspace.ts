@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   CODE_PROJECT_POLICIES,
   PROJECT_LIMITS,
+  PROJECT_MEMORY_FIELD,
   type CodeProjectPolicy,
   type CodeProjectResolution,
   type Project,
@@ -165,7 +166,9 @@ function applyPatch(project: WorkProject, patch: WorkProjectPatch): WorkProject 
   if (patch.name !== undefined) next.name = clip(patch.name, PROJECT_LIMITS.name).trim() || project.name;
   if (patch.description !== undefined) next.description = clip(patch.description, PROJECT_LIMITS.description).trim();
   if (patch.instructions !== undefined) next.instructions = clip(patch.instructions, PROJECT_LIMITS.instructions);
-  if (patch.memory !== undefined) next.memory = clip(patch.memory, PROJECT_LIMITS.memory);
+  for (const field of Object.values(PROJECT_MEMORY_FIELD)) {
+    if (patch[field] !== undefined) next[field] = clip(patch[field], PROJECT_LIMITS.memory);
+  }
   if (patch.links !== undefined) {
     next.links = (Array.isArray(patch.links) ? patch.links : [])
       .map((l) => ({ title: clip(l?.title, PROJECT_LIMITS.name).trim(), url: clip(l?.url, PROJECT_LIMITS.url).trim() }))

@@ -924,13 +924,11 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
       pi.registerTool({
         name: 'pidesk_remember',
         label: 'Project memory',
-        description:
-          'Save a note to the memory of this project, which every later task in the project sees. Use it for decisions, the preferences of the user, ' +
-          'where things live and what is still open; one short fact per call. To tidy a full memory, pass rewrite with the complete new text instead of note.',
-        promptSnippet: 'Keep notes about the project for later tasks',
+        description: `${tr('ag.projectMemoryPolicy')} ${tr('ag.projectMemoryEdit')}`,
+        promptSnippet: 'Remember lasting collaboration guidance for this project',
         parameters: Type.Object({
-          note: Type.Optional(Type.String({ description: 'One short fact to add' })),
-          rewrite: Type.Optional(Type.String({ description: 'The complete memory text, replacing what is there' })),
+          note: Type.Optional(Type.String({ description: 'One short, lasting collaboration note to add' })),
+          rewrite: Type.Optional(Type.String({ description: 'The complete updated memory instead of note' })),
         }),
         async execute(_id, params) {
           const length = project.remember(params);

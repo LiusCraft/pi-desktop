@@ -238,14 +238,16 @@ describe('pidesk_project_manage', () => {
     description: 'Quarterly reports',
     instructions: 'Answer in Chinese',
     links: [{ title: 'Board', url: 'https://example.com/board' }],
-    memory: '- uses CSV',
+    chatMemory: '- use CSV',
+    codeMemory: '- prefer early returns',
+    memory: '- archived mixed note',
   });
 
   it('is left out when the session has no project to manage', () => {
     expect(setup().has('pidesk_project_manage')).toBe(false);
   });
 
-  it('shows every field with its size and the links', async () => {
+  it('shows the project and Chat memory without exposing Code memory or the archive', async () => {
     const project = makeProject();
     const tools = setup({ get: () => project, update: () => project });
     const out = await tools.get('pidesk_project_manage').execute('c', { action: 'show' });
@@ -254,8 +256,10 @@ describe('pidesk_project_manage', () => {
     expect(shown).toContain('Quarterly reports');
     expect(shown).toContain('Answer in Chinese');
     expect(shown).toContain('- Board: https://example.com/board');
-    expect(shown).toContain('uses CSV');
+    expect(shown).toContain('use CSV');
     expect(shown).toContain('pidesk_remember');
+    expect(JSON.stringify(out)).not.toContain('prefer early returns');
+    expect(JSON.stringify(out)).not.toContain('archived mixed note');
   });
 
   it('passes only the fields given, so the rest stays as it is', async () => {

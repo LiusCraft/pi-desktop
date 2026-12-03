@@ -799,13 +799,24 @@ export interface WorkProject extends Project {
   links?: ProjectLink[];
   /** Code projects (folders) that belong to this project: where coding work found in a Work task can be assigned. */
   codeFolders?: string[];
-  /** Notes the model keeps (`pidesk_remember`) and the user can edit; read at the start of every turn. */
+  /** Pre-split memory, archived for the Projects page only. Never sent to the model. */
   memory?: string;
+  /** Editable notes scoped to Chat and Code respectively. */
+  chatMemory?: string;
+  codeMemory?: string;
 }
+
+export const PROJECT_MEMORY_FIELD = { work: 'chatMemory', code: 'codeMemory' } as const satisfies Record<
+  SessionKind,
+  keyof WorkProject
+>;
 
 /** What the Projects page edits; absent fields stay as they are. */
 export type WorkProjectPatch = Partial<
-  Pick<WorkProject, 'name' | 'description' | 'instructions' | 'links' | 'codeFolders' | 'memory'>
+  Pick<
+    WorkProject,
+    'name' | 'description' | 'instructions' | 'links' | 'codeFolders' | (typeof PROJECT_MEMORY_FIELD)[SessionKind]
+  >
 >;
 
 export const PROJECT_LIMITS = {

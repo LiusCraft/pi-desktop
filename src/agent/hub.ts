@@ -1172,21 +1172,21 @@ export class SessionHub {
           // Resolve per turn AND per write: a live worktree session can be rebound without reloading.
           const owner = () => hub.projects.owner(m.projectPath);
           return {
-            context: () => projectContext(owner(), 'code'),
+            context: () => projectContext(owner(), m.kind),
             codeFolders: () => [],
             remember: (input) => {
               const p = owner();
               if (!p) throw new Error('This code folder has no linked Work project.');
-              return remember(hub.projects, p.path, input);
+              return remember(hub.projects, p.path, m.kind, input);
             },
           };
         }
         const dir = m.projectPath;
         const find = () => hub.projects.workFolders().find((p) => p.path === dir);
         const project: NonNullable<KitHost['project']> = {
-          context: () => projectContext(find()),
+          context: () => projectContext(find(), m.kind),
           codeFolders: () => find()?.codeFolders ?? [],
-          remember: (input) => remember(hub.projects, dir, input),
+          remember: (input) => remember(hub.projects, dir, m.kind, input),
         };
         // What the Projects page edits, behind its switch under Settings → AI 工具.
         if (hub.storedSettings().aiProject) {

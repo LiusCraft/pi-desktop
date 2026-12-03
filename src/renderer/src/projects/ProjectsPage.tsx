@@ -1,7 +1,7 @@
 // The Work Projects page: each Work folder as a project that carries standing context (description,
 // instructions, links, memory), and the tasks and scheduled runs that belong to it. The agent reads the
 // context at the start of every turn of a session in the folder (see src/agent/work-project.ts).
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   BoxIcon,
   BrainIcon,
@@ -14,7 +14,7 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { PROJECT_LIMITS, type ProjectLink, type WorkProject } from '@shared/protocol';
+import { PROJECT_LIMITS, PROJECT_MEMORY_FIELD, type ProjectLink, type WorkProject } from '@shared/protocol';
 import { describeSchedule } from '@shared/schedule';
 import { Button } from '@/components/ui/button';
 import {
@@ -24,6 +24,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { BackButton, Empty, Heading, Panel } from '@/customize/ui';
 import { call, isMac, isRemote } from '@/lib/api';
@@ -59,7 +60,7 @@ function ProjectCard({ p }: { p: WorkProject }) {
   const { sessions, tasks } = useProjectActivity(p.path);
   const facts = [
     p.instructions?.trim() && t('projects.hasInstructions'),
-    p.memory?.trim() && t('projects.hasMemory'),
+    (p.chatMemory?.trim() || p.codeMemory?.trim()) && t('projects.hasMemory'),
     p.links?.length && t('projects.nLinks', { n: p.links.length }),
   ].filter(Boolean);
   return (
@@ -269,26 +270,44 @@ function CodeFoldersEditor({ p }: { p: WorkProject }) {
 function ProjectDetail({ p }: { p: WorkProject }) {
   const t = useT();
   const { sessions, tasks } = useProjectActivity(p.path);
-  const [draft, setDraft] = useState({
+  const saved = {
     name: p.name,
     description: p.description ?? '',
     instructions: p.instructions ?? '',
-    memory: p.memory ?? '',
-  });
-  // The model writes to memory while the page is open: take its notes in, unless the user has edited the text.
-  const savedMemory = useRef(p.memory ?? '');
-  useEffect(() => {
-    const before = savedMemory.current;
-    savedMemory.current = p.memory ?? '';
-    setDraft((d) => (d.memory === before ? { ...d, memory: p.memory ?? '' } : d));
-  }, [p.memory]);
-  const dirty =
-    draft.name !== p.name ||
-    draft.description !== (p.description ?? '') ||
-    draft.instructions !== (p.instructions ?? '') ||
-    draft.memory !== (p.memory ?? '');
-  const set = (key: keyof typeof draft) => (e: { target: { value: string } }) =>
-    setDraft((d) => ({ ...d, [key]: e.target.value }));
+    chatMemory: p.chatMemory ?? '',
+    codeMemory: p.codeMemory ?? '',
+  };
+  type Field = keyof typeof saved;
+  // Only unsaved user edits shadow the host. Saving one mode must not overwrite notes just added in the other.
+  const [edits, setEdits] = useState<Partial<typeof saved>>({});
+  const [saving, setSaving] = useState(false);
+  const draft = { ...saved, ...edits };
+  const changed = (Object.keys(edits) as Field[]).filter((key) => draft[key] !== saved[key]);
+  const set = (key: Field) => (e: { target: { value: string } }) => {
+    const value = e.target.value;
+    setEdits((previous) => {
+      const next = { ...previous };
+      if (value === saved[key] && !saving) delete next[key];
+      else next[key] = value;
+      return next;
+    });
+  };
+  const save = async () => {
+    const patch: Partial<typeof saved> = {};
+    for (const key of changed) patch[key] = draft[key];
+    setSaving(true);
+    try {
+      if (await updateWorkProject(p.path, patch)) {
+        setEdits((previous) => {
+          const next = { ...previous };
+          for (const key of changed) if (next[key] === patch[key]) delete next[key];
+          return next;
+        });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
   const remove = async () => {
     if (!window.confirm(t('projects.confirmRemove', { name: p.name }))) return;
     try {
@@ -367,31 +386,41 @@ function ProjectDetail({ p }: { p: WorkProject }) {
           <SectionTitle icon={<BrainIcon className="size-4" />} sub={t('projects.memory.sub')}>
             {t('projects.memory')}
           </SectionTitle>
-          <Textarea
-            rows={6}
-            value={draft.memory}
-            maxLength={PROJECT_LIMITS.memory}
-            placeholder={t('projects.memoryPh')}
-            onChange={set('memory')}
-          />
+          <Tabs defaultValue={PROJECT_MEMORY_FIELD.work}>
+            <TabsList aria-label={t('projects.memory')}>
+              <TabsTrigger value={PROJECT_MEMORY_FIELD.work}>{t('projects.memoryChat')}</TabsTrigger>
+              <TabsTrigger value={PROJECT_MEMORY_FIELD.code}>{t('projects.memoryCode')}</TabsTrigger>
+            </TabsList>
+            {Object.values(PROJECT_MEMORY_FIELD).map((field) => (
+              <TabsContent value={field} key={field}>
+                <Textarea
+                  rows={6}
+                  value={draft[field]}
+                  maxLength={PROJECT_LIMITS.memory}
+                  aria-label={t(field === PROJECT_MEMORY_FIELD.work ? 'projects.memoryChat' : 'projects.memoryCode')}
+                  placeholder={t('projects.memoryPh')}
+                  onChange={set(field)}
+                />
+              </TabsContent>
+            ))}
+          </Tabs>
+          {p.memory?.trim() && (
+            <details>
+              <summary className="w-fit cursor-pointer text-sm text-muted-foreground">
+                {t('projects.memoryArchive')}
+              </summary>
+              <p className="my-2 text-xs text-muted-foreground">{t('projects.memoryArchive.sub')}</p>
+              <Textarea rows={4} readOnly value={p.memory} aria-label={t('projects.memoryArchive')} />
+            </details>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
-          <Button disabled={!dirty} onClick={() => void updateWorkProject(p.path, draft)}>
+          <Button disabled={saving || !changed.length} onClick={() => void save()}>
             {t('projects.save')}
           </Button>
-          {dirty && (
-            <Button
-              variant="ghost"
-              onClick={() =>
-                setDraft({
-                  name: p.name,
-                  description: p.description ?? '',
-                  instructions: p.instructions ?? '',
-                  memory: p.memory ?? '',
-                })
-              }
-            >
+          {changed.length > 0 && (
+            <Button variant="ghost" disabled={saving} onClick={() => setEdits({})}>
               {t('projects.discard')}
             </Button>
           )}

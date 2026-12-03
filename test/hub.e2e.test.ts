@@ -252,7 +252,7 @@ describe('code sessions', { timeout: 120_000 }, () => {
     );
   });
 
-  it('writes Code worktree notes to the current Work project, including after a live rebind', async () => {
+  it('writes notes to the current mode and follows a live Code worktree rebind', async () => {
     const repo = makeProject('linked-memory');
     const faux = fauxProvider({ provider: 'memory-test', models: [{ id: 'm' }] });
     driver.hub.models.registerNativeProvider(faux.provider);
@@ -267,23 +267,39 @@ describe('code sessions', { timeout: 120_000 }, () => {
     expect(meta.cwd).not.toBe(repo);
     // Background summaries use the same model and could consume the next scripted tool call.
     driver.hub.update(meta.id, { autoUpdateMetadata: false });
-    const save = async (note: string) => {
-      faux.setResponses([
-        fauxAssistantMessage(fauxToolCall('pidesk_remember', { note }), { stopReason: 'toolUse' }),
-        fauxAssistantMessage('Saved'),
-      ]);
-      const turn = await driver.run(meta.id, 'Save the project decision');
-      expect(turn.tools).toContainEqual(expect.objectContaining({ toolName: 'pidesk_remember', isError: false }));
-    };
-    await save('Use UTC');
     const book = driver.hub.projects;
     const old = book.owner(repo)!;
-    expect(old.memory).toBe('- Use UTC');
+    const chat = await driver.hub.create({
+      kind: 'work',
+      projectPath: old.path,
+      model: 'memory-test/m',
+      title: 'chat memory',
+      mode: 'auto',
+    });
+    driver.hub.update(chat.id, { autoUpdateMetadata: false });
+    const save = async (id: string, note: string) => {
+      faux.setResponses([
+        ({ messages }) => {
+          const tool = getCurrentTools(messages).find(({ name }) => name === 'pidesk_remember');
+          expect(tool?.description).toContain('不保存实现细节、方案（即使已获同意）、待办、进度');
+          return fauxAssistantMessage(fauxToolCall('pidesk_remember', { note }), { stopReason: 'toolUse' });
+        },
+        fauxAssistantMessage('Saved'),
+      ]);
+      const turn = await driver.run(id, `Remember this convention for future tasks: ${note}`);
+      expect(turn.tools).toContainEqual(expect.objectContaining({ toolName: 'pidesk_remember', isError: false }));
+    };
+    await save(chat.id, 'Lead reports with a table');
+    await save(meta.id, 'Use early returns');
+    expect(book.owner(repo)).toMatchObject({
+      chatMemory: '- Lead reports with a table',
+      codeMemory: '- Use early returns',
+    });
     const next = book.addWorkFolder(fs.mkdtempSync(path.join(tmp, 'project-notes-')));
     book.updateWorkFolder(next.path, { codeFolders: [repo] });
-    await save('Use ISO dates');
-    expect(book.owner(repo)?.memory).toBe('- Use ISO dates');
-    expect(book.workFolders().find((p) => p.path === old.path)?.memory).toBe('- Use UTC');
+    await save(meta.id, 'Name test cases by behavior');
+    expect(book.owner(repo)?.codeMemory).toBe('- Name test cases by behavior');
+    expect(book.workFolders().find((p) => p.path === old.path)?.codeMemory).toBe('- Use early returns');
   });
 
   it('continues an unfinished /goal, pre-arms only CI, and restores the verified result', async () => {
