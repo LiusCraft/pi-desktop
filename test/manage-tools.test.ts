@@ -262,6 +262,17 @@ describe('pidesk_project_manage', () => {
     expect(JSON.stringify(out)).not.toContain('archived mixed note');
   });
 
+  it('shows empty Chat memory even when Code memory and the archive exist', async () => {
+    const project = { ...makeProject(), chatMemory: undefined };
+    const tools = setup({ get: () => project, update: () => project });
+    const out = await tools.get('pidesk_project_manage').execute('c', { action: 'show' });
+    expect(out.content[0].text).toMatch(
+      /Chat memory \(0\/\d+ characters; use pidesk_remember to change it\):\n\(empty\)/,
+    );
+    expect(out.details.project).not.toHaveProperty('codeMemory');
+    expect(out.details.project).not.toHaveProperty('memory');
+  });
+
   it('passes only the fields given, so the rest stays as it is', async () => {
     let project = makeProject();
     const patches: unknown[] = [];
