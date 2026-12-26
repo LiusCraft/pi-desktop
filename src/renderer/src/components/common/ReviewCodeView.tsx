@@ -25,7 +25,7 @@ import {
 import DiffsWorker from '@pierre/diffs/worker/worker.js?worker';
 import type { PrThread } from '@shared/protocol';
 import { fingerprint } from '@/lib/diff';
-import { fileDiffOf } from '@/lib/file-diff';
+import { fileDiffOf, hasDiffContent } from '@/lib/file-diff';
 import { cn } from '@/lib/utils';
 import { sessionDraftKey } from '@/store/actions';
 import { useApp } from '@/store/app';
@@ -105,7 +105,18 @@ function trimEol(line: string) {
 }
 
 export const ReviewCodeView = forwardRef<ReviewHandle, ReviewProps>(function ReviewCodeView(
-  { sid, items, threads = [], className, target, hideHeader, renderPrefix, renderMetadata, onNeed, onActiveChange },
+  {
+    sid,
+    items: source,
+    threads = [],
+    className,
+    target,
+    hideHeader,
+    renderPrefix,
+    renderMetadata,
+    onNeed,
+    onActiveChange,
+  },
   ref,
 ) {
   const view = useRef<CodeViewHandle<Note, undefined>>(null);
@@ -117,6 +128,11 @@ export const ReviewCodeView = forwardRef<ReviewHandle, ReviewProps>(function Rev
   const [composing, setComposing] = useState(false);
   const [commenting, setCommenting] = useState(false);
   const [shown, setShown] = useState(REVEAL_FIRST);
+  // Keep pending files for onNeed. Once loaded, skip unavailable diffs in both rendering and navigation.
+  const items = useMemo(
+    () => source.filter((item) => item.kind === 'file' || !item.ready || hasDiffContent(item.before, item.after)),
+    [source],
+  );
   // Comments already written for the next message sit under their lines.
   const references = useDrafts((st) => (sid ? st.drafts[sessionDraftKey(sid)]?.references : undefined));
   const saved = useMemo(
@@ -265,6 +281,8 @@ export const ReviewCodeView = forwardRef<ReviewHandle, ReviewProps>(function Rev
             .join('\n'),
         };
       }
+      // CodeView may render the previous selection while this path is reloading.
+      if (!item.ready) return null;
       // A selection across both sides is read from the side it started on.
       const diff = fileDiffOf(item.path, item.before, item.after);
       const old = range.side === 'deletions';

@@ -20,6 +20,30 @@ vi.mock('@pierre/diffs/react', () => ({
 
 const { ReviewCodeView } = await import('../src/renderer/src/components/common/ReviewCodeView');
 
+it('requests pending diffs and skips unavailable ones while keeping empty additions and deletions', () => {
+  const onNeed = vi.fn<(ids: string[]) => void>();
+  const changes = (ready: boolean) => (
+    <ReviewCodeView
+      onNeed={onNeed}
+      items={[
+        { id: 'missing', kind: 'diff', path: 'missing.ts', before: null, after: null, ready },
+        { id: 'added', kind: 'diff', path: 'added.ts', before: null, after: '', ready: true },
+        { id: 'deleted', kind: 'diff', path: 'deleted.ts', before: '', after: null, ready: true },
+        { id: 'next', kind: 'diff', path: 'next.ts', before: 'old', after: 'new', ready: true },
+      ]}
+    />
+  );
+  const view = render(changes(false));
+  expect(onNeed).toHaveBeenCalledWith(['missing']);
+  view.rerender(changes(true));
+  expect(onNeed).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId('missing')).toBeNull();
+  expect(screen.getByTestId('added')).toBeTruthy();
+  expect(screen.getByTestId('deleted')).toBeTruthy();
+  // The skipped entry must not use up a place in the first batch.
+  expect(screen.getByTestId('next')).toBeTruthy();
+});
+
 it('advances the viewer version for equal-length file edits and newly added files', () => {
   const items = (text: string) =>
     [
