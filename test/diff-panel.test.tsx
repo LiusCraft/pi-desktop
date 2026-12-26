@@ -755,6 +755,19 @@ describe('Workspace tabs', () => {
 });
 
 describe('Diff panel scope orchestration', () => {
+  it('finds matches after a change with neither side available', async () => {
+    turn.files.unshift(
+      { ...change('missing.ts'), before: null, after: null },
+      { ...change('added.ts', 'A'), before: 'after', after: null },
+      { ...change('deleted.ts', 'D'), before: null, after: 'after' },
+    );
+    render(<MountedPanel />);
+    await pickScope('Last turn');
+    fireEvent.keyDown(await screen.findByTestId('code:turn.ts'), { key: 'f', ctrlKey: true });
+    fireEvent.change(screen.getByPlaceholderText('Find in changes'), { target: { value: 'after' } });
+    await waitFor(() => expect(review.scrollToLine).toHaveBeenCalledWith('turn.ts', 1, 'additions'));
+  });
+
   it('honors the remapped local find shortcut without opening the Files panel', async () => {
     setApp((state) => void (state.settings.shortcuts = { findFile: 'F7', findAll: null }));
     render(<MountedPanel />);

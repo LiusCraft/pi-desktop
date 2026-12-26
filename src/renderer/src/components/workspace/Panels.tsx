@@ -56,7 +56,7 @@ import { platformBinding, shortcutFor } from '@shared/shortcuts';
 import { WORKSPACE_WEB_PARTITION } from '@shared/workspace-web';
 import { shortcutFromEvent, useShortcutHint } from '@/lib/shortcut-keys';
 import { contentOf, onContent, wantContent } from '@/lib/change-content';
-import { fileDiffOf } from '@/lib/file-diff';
+import { fileDiffOf, hasDiffContent } from '@/lib/file-diff';
 import { modeName } from '@/lib/constants';
 import { firstThread } from '@/lib/diff';
 import { fdir, fmtDur, fmtTok, fname } from '@/lib/format';
@@ -321,11 +321,10 @@ export function DiffPanel({ s }: { s: SessionView }) {
     for (const f of files) {
       const content = contents(f);
       if (f.binary || !content || content.binary || out.length >= SEARCH_MAX_MATCHES) continue;
-      const diff = fileDiffOf(
-        f.path,
-        f.status === 'A' ? null : content.before,
-        f.status === 'D' ? null : content.after,
-      );
+      const before = f.status === 'A' ? null : content.before;
+      const after = f.status === 'D' ? null : content.after;
+      if (!hasDiffContent(before, after)) continue;
+      const diff = fileDiffOf(f.path, before, after);
       const scan = (lines: string[], from: number, count: number, side: 'additions' | 'deletions') => {
         for (const m of findInText(lines.slice(from, from + count).join(''), query, caseSensitive))
           out.push({ path: f.path, line: from + m.line, side });

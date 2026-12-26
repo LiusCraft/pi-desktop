@@ -5,6 +5,9 @@ import { fingerprint } from './diff';
 const DIFF_CACHE_LIMIT = 1000;
 const diffCache = new Map<string, FileDiffMetadata>();
 
+/** The parser needs at least one side. An empty file counts. */
+export const hasDiffContent = (before: string | null, after: string | null) => before != null || after != null;
+
 /** A file's diff for the viewer, remembered by content so a refresh that changed nothing re-parses nothing. */
 export function fileDiffOf(path: string, before: string | null, after: string | null): FileDiffMetadata {
   const key = `${path}\0${fingerprint(before)}\0${fingerprint(after)}`;
